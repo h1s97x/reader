@@ -16,16 +16,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -58,9 +63,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +82,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zenkit.reader.domain.Bookmark
+import com.zenkit.reader.domain.BookmarkNotes
+import com.zenkit.reader.domain.Chapter
+import com.zenkit.reader.domain.CustomFont
 import com.zenkit.reader.domain.ReaderFontFamily
 import com.zenkit.reader.domain.ReaderSettings
 import com.zenkit.reader.domain.content.BlockAlign
@@ -86,6 +97,7 @@ import com.zenkit.reader.domain.pagination.Page
 import com.zenkit.reader.domain.pagination.PageElement
 import com.zenkit.reader.domain.pagination.Paginator
 import com.zenkit.reader.domain.pagination.lineSpec
+import com.zenkit.reader.domain.search.BookSearchResult
 import com.zenkit.reader.ui.components.ReaderIcon
 import com.zenkit.reader.ui.components.ReaderIconKind
 import com.zenkit.reader.ui.components.ReaderSettingsContent
@@ -95,6 +107,7 @@ import com.zenkit.reader.ui.theme.readerPaperColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -114,6 +127,17 @@ fun ReaderScreen(
     onJumpToBookmark: (Bookmark) -> Unit,
     onJumpToChapter: (Int) -> Unit,
     onSettingsChange: (ReaderSettings) -> Unit,
+    customFonts: List<CustomFont> = emptyList(),
+    importingFont: Boolean = false,
+    onImportFont: () -> Unit = {},
+    onDeleteFont: (Long) -> Unit = {},
+    fontPathResolver: (CustomFont) -> String = { "" },
+    searchState: BookSearchUiState = BookSearchUiState(),
+    onOpenSearch: () -> Unit = {},
+    onCloseSearch: () -> Unit = {},
+    onSearchQueryChange: (String) -> Unit = {},
+    onJumpToSearchResult: (BookSearchResult) -> Unit = {},
+    onUpdateBookmarkNote: (Long, String) -> Unit = { _, _ -> },
 ) {
     val palette = LocalReaderPalette.current
     val paper = readerPaperColors(settings.background, palette.isDark)
@@ -158,6 +182,13 @@ fun ReaderScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onOpenSearch) {
+                        ReaderIcon(
+                            kind = ReaderIconKind.Search,
+                            contentDescription = "搜索正文",
+                            tint = paper.text,
+                        )
+                    }
                     IconButton(onClick = { showSettings = true }) {
                         ReaderIcon(
                             kind = ReaderIconKind.Tune,
@@ -204,6 +235,8 @@ fun ReaderScreen(
                     state = state,
                     settings = settings,
                     paper = paper,
+                    customFonts = customFonts,
+                    fontPathResolver = fontPathResolver,
                     onPageChanged = onPageChanged,
                     onPrevChapter = onPrevChapter,
                     onNextChapter = onNextChapter,
@@ -224,6 +257,10 @@ fun ReaderScreen(
                     settings = settings,
                     onSettingsChange = onSettingsChange,
                     showShelfSort = false,
+                    customFonts = customFonts,
+                    importingFont = importingFont,
+                    onImportFont = onImportFont,
+                    onDeleteFont = onDeleteFont,
                 )
             },
             confirmButton = {
@@ -254,6 +291,17 @@ fun ReaderScreen(
                 onJumpToBookmark(bookmark)
             },
             onRemove = onRemoveBookmark,
+            onUpdateNote = onUpdateBookmarkNote,
+        )
+    }
+
+    if (searchState.visible) {
+        SearchDialog(
+            state = searchState,
+            chapters = state.chapters,
+            onQueryChange = onSearchQueryChange,
+            onDismiss = onCloseSearch,
+            onSelect = onJumpToSearchResult,
         )
     }
 }
@@ -286,13 +334,24 @@ private fun ReaderContent(
     state: ReaderUiState.Open,
     settings: ReaderSettings,
     paper: ReaderPaperColors,
+    customFonts: List<CustomFont>,
+    fontPathResolver: (CustomFont) -> String,
     onPageChanged: (Int, Int) -> Unit,
     onPrevChapter: () -> Unit,
     onNextChapter: () -> Unit,
 ) {
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
-    val fontFamily = remember(settings.fontFamily) { readerFontFamily(settings.fontFamily) }
+    val selectedCustomFont = settings.customFontId?.let { id -> customFonts.firstOrNull { it.id == id } }
+    val customFontFamily = remember(selectedCustomFont?.id, selectedCustomFont?.fileName) {
+        selectedCustomFont?.let { font ->
+            runCatching {
+                val file = File(fontPathResolver(font))
+                if (file.isFile) FontFamily(Font(file)) else null
+            }.getOrNull()
+        }
+    }
+    val fontFamily = customFontFamily ?: remember(settings.fontFamily) { readerFontFamily(settings.fontFamily) }
     val bodyFontSizePx = with(density) { settings.fontSize.bodySp.sp.toPx() }
     val paragraphSpacingPx = with(density) { settings.paragraphSpacing.dp.dp.toPx() }
     var pageSize by remember { mutableStateOf(IntSize.Zero) }
@@ -719,8 +778,10 @@ private fun BookmarksDialog(
     onDismiss: () -> Unit,
     onJump: (Bookmark) -> Unit,
     onRemove: (Long) -> Unit,
+    onUpdateNote: (Long, String) -> Unit,
 ) {
     val palette = LocalReaderPalette.current
+    var editingBookmark by remember { mutableStateOf<Bookmark?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = palette.surface,
@@ -764,11 +825,30 @@ private fun BookmarksDialog(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                if (bookmark.note.isNotBlank()) {
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = "备注：${bookmark.note}",
+                                        color = palette.accent,
+                                        fontSize = 12.sp,
+                                        lineHeight = 18.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 Spacer(Modifier.height(3.dp))
                                 Text(
                                     text = formatBookmarkTime(bookmark.createdAt),
                                     color = palette.muted,
                                     fontSize = 11.sp,
+                                )
+                            }
+                            IconButton(onClick = { editingBookmark = bookmark }) {
+                                ReaderIcon(
+                                    kind = ReaderIconKind.Edit,
+                                    contentDescription = "编辑书签备注",
+                                    tint = palette.muted,
+                                    size = 17.dp,
                                 )
                             }
                             IconButton(onClick = { onRemove(bookmark.id) }) {
@@ -790,6 +870,243 @@ private fun BookmarksDialog(
             }
         },
     )
+
+    editingBookmark?.let { bookmark ->
+        BookmarkNoteDialog(
+            bookmark = bookmark,
+            onDismiss = { editingBookmark = null },
+            onSave = { note ->
+                editingBookmark = null
+                onUpdateNote(bookmark.id, note)
+            },
+        )
+    }
+}
+
+@Composable
+private fun BookmarkNoteDialog(
+    bookmark: Bookmark,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    val palette = LocalReaderPalette.current
+    var text by remember(bookmark.id) { mutableStateOf(bookmark.note) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surface,
+        titleContentColor = palette.text,
+        textContentColor = palette.text,
+        title = { Text("编辑书签备注") },
+        text = {
+            Column {
+                Text(
+                    text = bookmark.locator.excerpt.ifBlank { "（无摘录）" },
+                    color = palette.muted,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(BookmarkNotes.MAX_LENGTH) },
+                    placeholder = { Text("写点备注，留空可清除", color = palette.muted, fontSize = 13.sp) },
+                    supportingText = {
+                        Text(
+                            text = "${text.length} / ${BookmarkNotes.MAX_LENGTH}",
+                            color = palette.muted,
+                            fontSize = 11.sp,
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 110.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = palette.surfaceAlt,
+                        unfocusedContainerColor = palette.surfaceAlt,
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.hairline,
+                        cursorColor = palette.accent,
+                        focusedTextColor = palette.text,
+                        unfocusedTextColor = palette.text,
+                    ),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(text) }) {
+                Text("保存", color = palette.accent, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消", color = palette.muted)
+            }
+        },
+    )
+}
+
+@Composable
+private fun SearchDialog(
+    state: BookSearchUiState,
+    chapters: List<Chapter>,
+    onQueryChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onSelect: (BookSearchResult) -> Unit,
+) {
+    val palette = LocalReaderPalette.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surface,
+        titleContentColor = palette.text,
+        textContentColor = palette.text,
+        title = { Text("搜索正文") },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = state.query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    placeholder = { Text("输入关键词搜索全书正文", color = palette.muted, fontSize = 14.sp) },
+                    leadingIcon = {
+                        ReaderIcon(ReaderIconKind.Search, contentDescription = null, tint = palette.muted, size = 19.dp)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = palette.surfaceAlt,
+                        unfocusedContainerColor = palette.surfaceAlt,
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.hairline,
+                        cursorColor = palette.accent,
+                        focusedTextColor = palette.text,
+                        unfocusedTextColor = palette.text,
+                    ),
+                )
+                Spacer(Modifier.height(10.dp))
+                when {
+                    state.searching -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = palette.accent,
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(text = "正在搜索…", color = palette.muted, fontSize = 13.sp)
+                        }
+                    }
+
+                    state.error != null -> {
+                        Text(text = state.error, color = palette.danger, fontSize = 13.sp)
+                    }
+
+                    state.completed && state.results.isEmpty() && state.query.isNotBlank() -> {
+                        Text(
+                            text = "未找到「${state.query.trim()}」",
+                            color = palette.muted,
+                            fontSize = 13.sp,
+                        )
+                    }
+
+                    state.results.isNotEmpty() -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "共 ${state.results.size} 处匹配",
+                                color = palette.muted,
+                                fontSize = 12.sp,
+                            )
+                            if (state.truncated) {
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "仅显示前 ${state.results.size} 处",
+                                    color = palette.muted,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        LazyColumn(modifier = Modifier.heightIn(max = 380.dp)) {
+                            itemsIndexed(
+                                items = state.results,
+                                key = { index, item -> "${item.chapterIndex}:${item.charOffset}:$index" },
+                            ) { _, result ->
+                                SearchResultRow(
+                                    result = result,
+                                    chapters = chapters,
+                                    onClick = { onSelect(result) },
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        Text(
+                            text = "在当前书籍的全部章节中查找关键词，点击结果即可跳转到对应位置。",
+                            color = palette.muted,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭", color = palette.muted)
+            }
+        },
+    )
+}
+
+@Composable
+private fun SearchResultRow(
+    result: BookSearchResult,
+    chapters: List<Chapter>,
+    onClick: () -> Unit,
+) {
+    val palette = LocalReaderPalette.current
+    val title = chapters.getOrNull(result.chapterIndex)?.title ?: "第 ${result.chapterIndex + 1} 章"
+    val snippet = buildAnnotatedString {
+        append(result.snippet)
+        val start = result.highlightStart.coerceIn(0, result.snippet.length)
+        val end = result.highlightEnd.coerceIn(start, result.snippet.length)
+        if (end > start) {
+            addStyle(
+                style = SpanStyle(
+                    background = palette.accentSoft,
+                    color = palette.onAccentSoft,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                start = start,
+                end = end,
+            )
+        }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+    ) {
+        Text(
+            text = title,
+            color = palette.accent,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = snippet,
+            color = palette.text,
+            fontSize = 14.sp,
+            lineHeight = 21.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 private val bookmarkTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")

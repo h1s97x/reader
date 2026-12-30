@@ -10,24 +10,38 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.zenkit.reader.data.BookImporter
 import com.zenkit.reader.data.BookRepository
 import com.zenkit.reader.data.ChapterContentLoader
+import com.zenkit.reader.data.FontImportOutcome
+import com.zenkit.reader.data.FontImporter
+import com.zenkit.reader.data.FontRepository
+import com.zenkit.reader.data.GroupCreateOutcome
+import com.zenkit.reader.data.GroupRepository
 import com.zenkit.reader.data.ImportOutcome
 import com.zenkit.reader.data.SettingsStore
 import com.zenkit.reader.domain.Book
+import com.zenkit.reader.domain.BookGroup
 import com.zenkit.reader.domain.Bookmark
+import com.zenkit.reader.domain.BookmarkNotes
 import com.zenkit.reader.domain.Chapter
+import com.zenkit.reader.domain.CustomFont
 import com.zenkit.reader.domain.Locator
 import com.zenkit.reader.domain.ProgressCalculator
 import com.zenkit.reader.domain.ReaderFontSize
 import com.zenkit.reader.domain.ReaderSettings
 import com.zenkit.reader.domain.ShelfBook
+import com.zenkit.reader.domain.ShelfFilter
 import com.zenkit.reader.domain.ShelfSort
 import com.zenkit.reader.domain.ShelfSorter
 import com.zenkit.reader.domain.ThemeMode
 import com.zenkit.reader.domain.content.ChapterContent
 import com.zenkit.reader.domain.content.ContentOutline
+import com.zenkit.reader.domain.search.BookSearchOutcome
+import com.zenkit.reader.domain.search.BookSearchResult
+import com.zenkit.reader.domain.search.BookSearcher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -48,6 +62,26 @@ data class ShelfUiState(
     val recentBook: ShelfBook? = null,
     val settings: ReaderSettings = ReaderSettings(),
     val importing: Boolean = false,
+    val groups: List<BookGroup> = emptyList(),
+    val groupMemberships: Map<Long, Set<Long>> = emptyMap(),
+    val query: String = "",
+    val selectedGroupId: Long? = null,
+    val customFonts: List<CustomFont> = emptyList(),
+    val importingFont: Boolean = false,
+) {
+    /** 是否正在按关键词或分组筛选（筛选时隐藏「继续阅读」卡片）。 */
+    val filtering: Boolean get() = query.isNotBlank() || selectedGroupId != null
+}
+
+data class BookSearchUiState(
+    val visible: Boolean = false,
+    val query: String = "",
+    val searching: Boolean = false,
+    val results: List<BookSearchResult> = emptyList(),
+    val truncated: Boolean = false,
+    /** 当前查询已完成过一次搜索（用于区分「还没搜」与「无结果」）。 */
+    val completed: Boolean = false,
+    val error: String? = null,
 )
 
 sealed interface ReaderUiState {
@@ -83,15 +117,27 @@ sealed interface ReaderUiState {
     }
 }
 
+private data class ShelfBase(
+    val sorted: List<ShelfBook>,
+    val settings: ReaderSettings,
+    val importing: Boolean,
+    val groups: List<BookGroup>,
+    val memberships: Map<Long, Set<Long>>,
+)
+
 /**
  * 单 ViewModel 承载书架与阅读页：书架数据来自 Repository 的 Flow 组合，阅读页按章懒加载内容
  * （TXT 字节区间 / EPUB 压缩包条目），翻页位置变化防抖保存进度，退出或切章立即落库。
+ * M2 新增：书架搜索 / 分组筛选、全书正文搜索定位、自定义字体导入与选择、书签备注。
  */
 class ReaderViewModel(
     private val repository: BookRepository,
     private val settingsStore: SettingsStore,
     private val importer: BookImporter,
     private val contentLoader: ChapterContentLoader,
+    private val groupRepository: GroupRepository,
+    private val fontRepository: FontRepository,
+    private val fontImporter: FontImporter,
     private val savedStateHandle: SavedStateHandle,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
@@ -103,24 +149,60 @@ class ReaderViewModel(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
-    val shelfState: StateFlow<ShelfUiState> = combine(
+    private val shelfQuery = MutableStateFlow("")
+    private val selectedGroupId = MutableStateFlow<Long?>(null)
+    private val importingFont = MutableStateFlow(false)
+
+    private val baseShelf: Flow<ShelfBase> = combine(
         repository.observeShelf(),
         settingsStore.settings,
         importing,
-    ) { shelf, settings, isImporting ->
-        val sorted = ShelfSorter.sort(shelf, settings.shelfSort)
-        ShelfUiState(
-            books = sorted,
-            recentBook = sorted
-                .filter { it.lastReadAt != null }
-                .maxByOrNull { it.lastReadAt ?: Long.MIN_VALUE },
+        groupRepository.observeGroups(),
+        groupRepository.observeMemberships(),
+    ) { shelf, settings, isImporting, groups, memberships ->
+        ShelfBase(
+            sorted = ShelfSorter.sort(shelf, settings.shelfSort),
             settings = settings,
             importing = isImporting,
+            groups = groups,
+            memberships = memberships,
+        )
+    }
+
+    val shelfState: StateFlow<ShelfUiState> = combine(
+        baseShelf,
+        shelfQuery,
+        selectedGroupId,
+        fontRepository.observeFonts(),
+        importingFont,
+    ) { base, query, groupId, fonts, fontBusy ->
+        val activeGroup = groupId?.takeIf { id -> base.groups.any { it.id == id } }
+        val filtered = ShelfFilter.filter(base.sorted, query, activeGroup, base.memberships)
+        val filtering = query.isNotBlank() || activeGroup != null
+        ShelfUiState(
+            books = filtered,
+            recentBook = if (filtering) {
+                null
+            } else {
+                base.sorted.filter { it.lastReadAt != null }.maxByOrNull { it.lastReadAt ?: Long.MIN_VALUE }
+            },
+            settings = base.settings,
+            importing = base.importing,
+            groups = base.groups,
+            groupMemberships = base.memberships,
+            query = query,
+            selectedGroupId = activeGroup,
+            customFonts = fonts,
+            importingFont = fontBusy,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, ShelfUiState())
 
+    private val _bookSearch = MutableStateFlow(BookSearchUiState())
+    val bookSearch: StateFlow<BookSearchUiState> = _bookSearch.asStateFlow()
+
     private var bookmarksJob: Job? = null
     private var saveJob: Job? = null
+    private var searchJob: Job? = null
     private var contentKey = 0L
 
     init {
@@ -169,6 +251,101 @@ class ReaderViewModel(
         viewModelScope.launch { runCatching { settingsStore.save(settings) } }
     }
 
+    fun updateShelfQuery(query: String) {
+        shelfQuery.value = query
+    }
+
+    fun selectGroup(groupId: Long?) {
+        selectedGroupId.value = groupId
+    }
+
+    /** 创建分组；[assignToBookId] 非空时同时把该书归入新分组（用于书籍归类弹窗内直接新建）。 */
+    fun createGroup(
+        rawName: String,
+        assignToBookId: Long? = null,
+        onResult: (GroupCreateOutcome) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val outcome = runCatching { groupRepository.createGroup(rawName, clock()) }
+                .getOrElse { error ->
+                    GroupCreateOutcome.Rejected("创建分组失败：${error.message ?: "未知错误"}")
+                }
+            if (outcome is GroupCreateOutcome.Created) {
+                if (assignToBookId != null) {
+                    runCatching { groupRepository.setBookGroup(assignToBookId, outcome.group.id, true) }
+                    emitMessage("已创建分组「${outcome.group.name}」并归类")
+                } else {
+                    emitMessage("已创建分组「${outcome.group.name}」")
+                }
+            } else if (outcome is GroupCreateOutcome.Rejected) {
+                emitMessage(outcome.message)
+            }
+            onResult(outcome)
+        }
+    }
+
+    fun deleteGroup(groupId: Long) {
+        viewModelScope.launch {
+            runCatching { groupRepository.deleteGroup(groupId) }
+                .onSuccess {
+                    if (selectedGroupId.value == groupId) selectedGroupId.value = null
+                    emitMessage("已删除分组")
+                }
+                .onFailure { emitMessage("删除分组失败：${it.message ?: "未知错误"}") }
+        }
+    }
+
+    fun setBookGroup(bookId: Long, groupId: Long, member: Boolean) {
+        viewModelScope.launch {
+            runCatching { groupRepository.setBookGroup(bookId, groupId, member) }
+                .onFailure { emitMessage("归类失败：${it.message ?: "未知错误"}") }
+        }
+    }
+
+    // ---- 自定义字体 ----
+
+    fun importFont(displayName: String, openInput: () -> InputStream?) {
+        if (importingFont.value) return
+        importingFont.value = true
+        viewModelScope.launch {
+            val outcome = runCatching { fontImporter.import(displayName, openInput) }
+                .getOrElse { error -> FontImportOutcome.Failure("字体导入失败：${error.message ?: "未知错误"}") }
+            when (outcome) {
+                is FontImportOutcome.Success -> {
+                    val current = currentSettings()
+                    val saved = runCatching { settingsStore.save(current.copy(customFontId = outcome.font.id)) }.isSuccess
+                    if (saved) {
+                        emitMessage("已导入并启用字体「${outcome.font.name}」")
+                    } else {
+                        emitMessage("字体「${outcome.font.name}」已导入，但保存选择失败")
+                    }
+                }
+                is FontImportOutcome.Failure -> emitMessage(outcome.message)
+            }
+            importingFont.value = false
+        }
+    }
+
+    fun deleteFont(fontId: Long) {
+        viewModelScope.launch {
+            runCatching { fontRepository.deleteFont(fontId) }
+                .onSuccess {
+                    val current = currentSettings()
+                    if (current.customFontId == fontId) {
+                        runCatching { settingsStore.save(current.copy(customFontId = null)) }
+                    }
+                    emitMessage("已删除字体")
+                }
+                .onFailure { emitMessage("删除字体失败：${it.message ?: "未知错误"}") }
+        }
+    }
+
+    /** 读取最新持久化设置，避免与刚发起的其它设置保存竞争时丢失字段。 */
+    private suspend fun currentSettings(): ReaderSettings =
+        runCatching { settingsStore.settings.first() }.getOrElse { shelfState.value.settings }
+
+    fun fontFilePath(font: CustomFont): String = fontRepository.filePath(font)
+
     // ---- 阅读页 ----
 
     fun openBook(bookId: Long) {
@@ -178,6 +355,7 @@ class ReaderViewModel(
         bookmarksJob?.cancel()
         bookmarksJob = null
         saveJob?.cancel()
+        closeSearchInternal()
         _readerState.value = ReaderUiState.Loading
         viewModelScope.launch {
             val book = repository.getBook(bookId)
@@ -219,6 +397,7 @@ class ReaderViewModel(
         }
         bookmarksJob?.cancel()
         bookmarksJob = null
+        closeSearchInternal()
         savedStateHandle[KEY_OPEN_BOOK_ID] = null
         _readerState.value = ReaderUiState.Closed
     }
@@ -245,6 +424,104 @@ class ReaderViewModel(
         val state = _readerState.value as? ReaderUiState.Open ?: return
         val chapterIndex = bookmark.locator.chapterIndex.coerceIn(0, state.chapters.lastIndex)
         loadChapter(state.book, state.chapters, chapterIndex, bookmark.locator.charOffset)
+    }
+
+    /** 打开正文搜索弹窗并清空上一次的结果。 */
+    fun openSearch() {
+        if (_readerState.value !is ReaderUiState.Open) return
+        closeSearchInternal()
+        _bookSearch.value = BookSearchUiState(visible = true)
+    }
+
+    fun closeSearch() {
+        closeSearchInternal()
+    }
+
+    private fun closeSearchInternal() {
+        searchJob?.cancel()
+        searchJob = null
+        _bookSearch.value = BookSearchUiState()
+    }
+
+    fun updateSearchQuery(query: String) {
+        _bookSearch.update { it.copy(query = query) }
+        searchJob?.cancel()
+        searchJob = null
+        val state = _readerState.value as? ReaderUiState.Open ?: return
+        val keyword = query.trim()
+        if (keyword.isEmpty()) {
+            _bookSearch.update {
+                it.copy(searching = false, results = emptyList(), truncated = false, completed = false, error = null)
+            }
+            return
+        }
+        _bookSearch.update { it.copy(searching = true, error = null) }
+        val book = state.book
+        val chapters = state.chapters
+        searchJob = viewModelScope.launch {
+            delay(SEARCH_DEBOUNCE_MS)
+            val outcome = try {
+                withContext(Dispatchers.IO) { searchInBook(book, chapters, keyword) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _bookSearch.update { current ->
+                    if (current.query.trim() == keyword) {
+                        current.copy(
+                            searching = false,
+                            results = emptyList(),
+                            truncated = false,
+                            completed = true,
+                            error = "搜索失败：${e.message ?: "章节读取失败"}",
+                        )
+                    } else {
+                        current
+                    }
+                }
+                return@launch
+            }
+            _bookSearch.update { current ->
+                if (!current.visible || current.query.trim() != keyword ||
+                    (_readerState.value as? ReaderUiState.Open)?.book?.id != book.id
+                ) {
+                    current
+                } else {
+                    current.copy(
+                        searching = false,
+                        results = outcome.results,
+                        truncated = outcome.truncated,
+                        completed = true,
+                        error = null,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun searchInBook(book: Book, chapters: List<Chapter>, keyword: String): BookSearchOutcome {
+        var loadedAny = false
+        var lastError: Exception? = null
+        val outcome = BookSearcher.search(keyword, chapters) { chapter ->
+            try {
+                val blocks = contentLoader.loadForSearch(book, chapter).blocks
+                loadedAny = true
+                blocks
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                emptyList()
+            }
+        }
+        if (!loadedAny) lastError?.let { throw it }
+        return outcome
+    }
+
+    fun jumpToSearchResult(result: BookSearchResult) {
+        val state = _readerState.value as? ReaderUiState.Open ?: return
+        val chapterIndex = result.chapterIndex.coerceIn(0, state.chapters.lastIndex)
+        closeSearchInternal()
+        loadChapter(state.book, state.chapters, chapterIndex, result.charOffset)
     }
 
     /** 阅读页分页完成后回调：报告当前页起止字符偏移，更新摘录并防抖保存进度。 */
@@ -298,6 +575,15 @@ class ReaderViewModel(
                     .onSuccess { emitMessage("已添加书签") }
                     .onFailure { emitMessage("书签操作失败") }
             }
+        }
+    }
+
+    fun updateBookmarkNote(bookmarkId: Long, note: String) {
+        val normalized = BookmarkNotes.normalize(note)
+        viewModelScope.launch {
+            runCatching { repository.updateBookmarkNote(bookmarkId, normalized) }
+                .onSuccess { emitMessage(if (normalized.isEmpty()) "已清空备注" else "已保存备注") }
+                .onFailure { emitMessage("备注保存失败") }
         }
     }
 
@@ -382,12 +668,16 @@ class ReaderViewModel(
     companion object {
         const val KEY_OPEN_BOOK_ID = "open_book_id"
         private const val SAVE_DEBOUNCE_MS = 400L
+        private const val SEARCH_DEBOUNCE_MS = 250L
 
         fun factory(
             repository: BookRepository,
             settingsStore: SettingsStore,
             importer: BookImporter,
             contentLoader: ChapterContentLoader,
+            groupRepository: GroupRepository,
+            fontRepository: FontRepository,
+            fontImporter: FontImporter,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ReaderViewModel(
@@ -395,6 +685,9 @@ class ReaderViewModel(
                     settingsStore = settingsStore,
                     importer = importer,
                     contentLoader = contentLoader,
+                    groupRepository = groupRepository,
+                    fontRepository = fontRepository,
+                    fontImporter = fontImporter,
                     savedStateHandle = createSavedStateHandle(),
                 )
             }

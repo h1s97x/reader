@@ -24,6 +24,9 @@ class MainActivity : ComponentActivity() {
             settingsStore = container.settingsStore,
             importer = container.importer,
             contentLoader = container.contentLoader,
+            groupRepository = container.groupRepository,
+            fontRepository = container.fontRepository,
+            fontImporter = container.fontImporter,
         )
     }
 
