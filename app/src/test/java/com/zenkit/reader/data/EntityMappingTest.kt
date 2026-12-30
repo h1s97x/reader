@@ -2,10 +2,13 @@ package com.zenkit.reader.data
 
 import com.zenkit.reader.domain.Book
 import com.zenkit.reader.domain.BookFormat
+import com.zenkit.reader.domain.BookGroup
 import com.zenkit.reader.domain.Bookmark
 import com.zenkit.reader.domain.Chapter
+import com.zenkit.reader.domain.CustomFont
 import com.zenkit.reader.domain.Locator
 import com.zenkit.reader.domain.ReadingProgress
+import com.zenkit.reader.domain.font.FontFormat
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -114,7 +117,29 @@ class EntityMappingTest {
             bookId = 4L,
             locator = Locator(chapterIndex = 1, charOffset = 9, excerpt = "书签摘录"),
             createdAt = 700L,
+            note = "读到关键伏笔",
         )
-        assertEquals(bookmark, bookmark.toEntity().toDomain())
+        val entity = bookmark.toEntity()
+        assertEquals("读到关键伏笔", entity.note)
+        assertEquals(bookmark, entity.toDomain())
+        assertEquals("", BookmarkEntity(bookId = 1L, chapterIndex = 0, charOffset = 0, excerpt = "", createdAt = 0L).note)
+    }
+
+    @Test
+    fun groupAndFontRoundTrip() {
+        val group = BookGroup(id = 3L, name = "玄幻", createdAt = 90L)
+        assertEquals(group, BookGroupEntity(id = 3L, name = "玄幻", createdAt = 90L).toDomain())
+
+        val font = CustomFont(
+            id = 6L,
+            name = "霞鹜文楷",
+            fileName = "abc.otf",
+            format = FontFormat.OTF,
+            importedAt = 120L,
+        )
+        val entity = font.toEntity()
+        assertEquals("OTF", entity.format)
+        assertEquals(font, entity.toDomain())
+        assertEquals(FontFormat.TTF, CustomFontEntity(id = 1L, name = "旧", fileName = "x.ttf", format = "WOFF", importedAt = 1L).toDomain().format)
     }
 }

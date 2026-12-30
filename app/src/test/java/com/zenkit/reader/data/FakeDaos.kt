@@ -83,12 +83,77 @@ internal class FakeBookmarkDao : BookmarkDao {
         return id
     }
 
+    override suspend fun updateNote(bookmarkId: Long, note: String) {
+        state.value = state.value.map { if (it.id == bookmarkId) it.copy(note = note) else it }
+    }
+
     override suspend fun delete(bookmarkId: Long) {
         state.value = state.value.filterNot { it.id == bookmarkId }
     }
 
     override suspend fun deleteForBook(bookId: Long) {
         state.value = state.value.filterNot { it.bookId == bookId }
+    }
+}
+
+internal class FakeGroupDao : GroupDao {
+    private val groups = MutableStateFlow<List<BookGroupEntity>>(emptyList())
+    private val links = MutableStateFlow<List<BookGroupLinkEntity>>(emptyList())
+    private var nextId = 1L
+
+    override fun observeGroups(): Flow<List<BookGroupEntity>> =
+        groups.map { list -> list.sortedWith(compareBy({ it.createdAt }, { it.id })) }
+
+    override suspend fun getGroups(): List<BookGroupEntity> =
+        groups.value.sortedWith(compareBy({ it.createdAt }, { it.id }))
+
+    override fun observeLinks(): Flow<List<BookGroupLinkEntity>> = links
+
+    override suspend fun insertGroup(group: BookGroupEntity): Long {
+        if (groups.value.any { it.name == group.name }) throw IllegalStateException("duplicate group name")
+        val id = nextId++
+        groups.value = groups.value + group.copy(id = id)
+        return id
+    }
+
+    override suspend fun deleteGroup(groupId: Long) {
+        groups.value = groups.value.filterNot { it.id == groupId }
+    }
+
+    override suspend fun insertLink(link: BookGroupLinkEntity) {
+        if (link !in links.value) links.value = links.value + link
+    }
+
+    override suspend fun deleteLink(bookId: Long, groupId: Long) {
+        links.value = links.value.filterNot { it.bookId == bookId && it.groupId == groupId }
+    }
+
+    override suspend fun deleteLinksForBook(bookId: Long) {
+        links.value = links.value.filterNot { it.bookId == bookId }
+    }
+
+    override suspend fun deleteLinksForGroup(groupId: Long) {
+        links.value = links.value.filterNot { it.groupId == groupId }
+    }
+}
+
+internal class FakeFontDao : FontDao {
+    private val state = MutableStateFlow<List<CustomFontEntity>>(emptyList())
+    private var nextId = 1L
+
+    override fun observeFonts(): Flow<List<CustomFontEntity>> =
+        state.map { list -> list.sortedWith(compareBy({ it.importedAt }, { it.id })) }
+
+    override suspend fun getFont(fontId: Long): CustomFontEntity? = state.value.firstOrNull { it.id == fontId }
+
+    override suspend fun insert(font: CustomFontEntity): Long {
+        val id = nextId++
+        state.value = state.value + font.copy(id = id)
+        return id
+    }
+
+    override suspend fun delete(fontId: Long) {
+        state.value = state.value.filterNot { it.id == fontId }
     }
 }
 
@@ -100,11 +165,13 @@ internal fun fakeRepository(
     chapterDao: FakeChapterDao = FakeChapterDao(),
     progressDao: FakeProgressDao = FakeProgressDao(),
     bookmarkDao: FakeBookmarkDao = FakeBookmarkDao(),
+    groupDao: FakeGroupDao = FakeGroupDao(),
 ): RoomBookRepository = RoomBookRepository(
     bookDao = bookDao,
     chapterDao = chapterDao,
     progressDao = progressDao,
     bookmarkDao = bookmarkDao,
+    groupDao = groupDao,
     fileStore = fileStore,
     transaction = fakeTransaction(),
 )

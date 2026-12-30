@@ -1,6 +1,7 @@
 package com.zenkit.reader.data
 
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.zenkit.reader.domain.ReaderBackground
@@ -33,6 +34,7 @@ class SettingsStoreTest {
         assertEquals(true, settings.firstLineIndent)
         assertEquals(ReaderMargin.STANDARD, settings.margin)
         assertEquals(ShelfSort.RECENT_READ, settings.shelfSort)
+        assertEquals(null, settings.customFontId)
     }
 
     @Test
@@ -60,11 +62,23 @@ class SettingsStoreTest {
             firstLineIndent = false,
             margin = ReaderMargin.WIDE,
             shelfSort = ShelfSort.AUTHOR,
+            customFontId = 42L,
         )
         store.save(custom)
         val settings = store.settings.first()
         assertEquals(custom, settings)
         assertFalse(settings.firstLineIndent)
+        assertEquals(42L, settings.customFontId)
+
+        store.save(custom.copy(customFontId = null))
+        assertEquals(null, store.settings.first().customFontId)
+    }
+
+    @Test
+    fun nonPositiveCustomFontIdIsIgnored() = runTest {
+        val prefs = preferencesOf(longPreferencesKey("custom_font_id") to 0L)
+        val store = SettingsStore(FakePreferencesDataStore(prefs))
+        assertEquals(null, store.settings.first().customFontId)
     }
 
     @Test

@@ -2,14 +2,18 @@ package com.zenkit.reader.data
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.zenkit.reader.domain.Book
 import com.zenkit.reader.domain.BookFormat
+import com.zenkit.reader.domain.BookGroup
 import com.zenkit.reader.domain.Bookmark
 import com.zenkit.reader.domain.Chapter
+import com.zenkit.reader.domain.CustomFont
 import com.zenkit.reader.domain.Locator
 import com.zenkit.reader.domain.ReadingProgress
+import com.zenkit.reader.domain.font.FontFormat
 
 @Entity(tableName = "books")
 data class BookEntity(
@@ -57,6 +61,49 @@ data class BookmarkEntity(
     val charOffset: Int,
     val excerpt: String,
     val createdAt: Long,
+    /** 用户为书签写的备注；旧数据默认为空字符串。 */
+    @ColumnInfo(defaultValue = "")
+    val note: String = "",
+)
+
+@Entity(tableName = "book_groups", indices = [Index(value = ["name"], unique = true)])
+data class BookGroupEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val createdAt: Long,
+)
+
+@Entity(
+    tableName = "book_group_links",
+    primaryKeys = ["bookId", "groupId"],
+    indices = [Index("groupId")],
+    foreignKeys = [
+        ForeignKey(
+            entity = BookEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["bookId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
+            entity = BookGroupEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["groupId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class BookGroupLinkEntity(
+    val bookId: Long,
+    val groupId: Long,
+)
+
+@Entity(tableName = "custom_fonts")
+data class CustomFontEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val fileName: String,
+    val format: String,
+    val importedAt: Long,
 )
 
 fun BookEntity.toDomain(): Book = Book(
@@ -127,6 +174,7 @@ fun BookmarkEntity.toDomain(): Bookmark = Bookmark(
     bookId = bookId,
     locator = Locator(chapterIndex = chapterIndex, charOffset = charOffset, excerpt = excerpt),
     createdAt = createdAt,
+    note = note,
 )
 
 fun Bookmark.toEntity(): BookmarkEntity = BookmarkEntity(
@@ -136,4 +184,23 @@ fun Bookmark.toEntity(): BookmarkEntity = BookmarkEntity(
     charOffset = locator.charOffset,
     excerpt = locator.excerpt,
     createdAt = createdAt,
+    note = note,
+)
+
+fun BookGroupEntity.toDomain(): BookGroup = BookGroup(id = id, name = name, createdAt = createdAt)
+
+fun CustomFontEntity.toDomain(): CustomFont = CustomFont(
+    id = id,
+    name = name,
+    fileName = fileName,
+    format = runCatching { FontFormat.valueOf(format) }.getOrDefault(FontFormat.TTF),
+    importedAt = importedAt,
+)
+
+fun CustomFont.toEntity(): CustomFontEntity = CustomFontEntity(
+    id = id,
+    name = name,
+    fileName = fileName,
+    format = format.name,
+    importedAt = importedAt,
 )

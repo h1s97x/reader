@@ -36,13 +36,21 @@ data class ReadingProgress(
     val updatedAt: Long,
 )
 
-/** 书签：保存某个位置的定位器与摘录。 */
+/** 书签：保存某个位置的定位器、摘录与可选备注。 */
 data class Bookmark(
     val id: Long,
     val bookId: Long,
     val locator: Locator,
     val createdAt: Long,
+    val note: String = "",
 )
+
+/** 书签备注的规范化规则：去掉首尾空白并限制长度。 */
+object BookmarkNotes {
+    const val MAX_LENGTH = 200
+
+    fun normalize(raw: String): String = raw.trim().take(MAX_LENGTH)
+}
 
 /** 书架条目：书籍 + 最近一次阅读进度（未读过为 null）。 */
 data class ShelfBook(

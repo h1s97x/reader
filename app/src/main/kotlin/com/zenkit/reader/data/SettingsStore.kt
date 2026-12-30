@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.zenkit.reader.domain.ReaderBackground
@@ -58,6 +59,12 @@ class SettingsStore(
             prefs[KEY_FIRST_LINE_INDENT] = settings.firstLineIndent
             prefs[KEY_MARGIN] = settings.margin.name
             prefs[KEY_SHELF_SORT] = settings.shelfSort.name
+            val fontId = settings.customFontId
+            if (fontId != null) {
+                prefs[KEY_CUSTOM_FONT_ID] = fontId
+            } else {
+                prefs.remove(KEY_CUSTOM_FONT_ID)
+            }
         }
     }
 
@@ -71,6 +78,7 @@ class SettingsStore(
         firstLineIndent = prefs[KEY_FIRST_LINE_INDENT] ?: true,
         margin = enumOrDefault(prefs[KEY_MARGIN], ReaderMargin.STANDARD),
         shelfSort = enumOrDefault(prefs[KEY_SHELF_SORT], ShelfSort.RECENT_READ),
+        customFontId = prefs[KEY_CUSTOM_FONT_ID]?.takeIf { it > 0L },
     )
 
     private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, default: T): T =
@@ -86,5 +94,6 @@ class SettingsStore(
         val KEY_FIRST_LINE_INDENT = booleanPreferencesKey("first_line_indent")
         val KEY_MARGIN = stringPreferencesKey("margin")
         val KEY_SHELF_SORT = stringPreferencesKey("shelf_sort")
+        val KEY_CUSTOM_FONT_ID = longPreferencesKey("custom_font_id")
     }
 }

@@ -65,9 +65,57 @@ interface BookmarkDao {
     @Insert
     suspend fun insert(bookmark: BookmarkEntity): Long
 
+    @Query("UPDATE bookmarks SET note = :note WHERE id = :bookmarkId")
+    suspend fun updateNote(bookmarkId: Long, note: String)
+
     @Query("DELETE FROM bookmarks WHERE id = :bookmarkId")
     suspend fun delete(bookmarkId: Long)
 
     @Query("DELETE FROM bookmarks WHERE bookId = :bookId")
     suspend fun deleteForBook(bookId: Long)
+}
+
+@Dao
+interface GroupDao {
+    @Query("SELECT * FROM book_groups ORDER BY createdAt ASC, id ASC")
+    fun observeGroups(): Flow<List<BookGroupEntity>>
+
+    @Query("SELECT * FROM book_groups ORDER BY createdAt ASC, id ASC")
+    suspend fun getGroups(): List<BookGroupEntity>
+
+    @Query("SELECT * FROM book_group_links")
+    fun observeLinks(): Flow<List<BookGroupLinkEntity>>
+
+    @Insert
+    suspend fun insertGroup(group: BookGroupEntity): Long
+
+    @Query("DELETE FROM book_groups WHERE id = :groupId")
+    suspend fun deleteGroup(groupId: Long)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertLink(link: BookGroupLinkEntity)
+
+    @Query("DELETE FROM book_group_links WHERE bookId = :bookId AND groupId = :groupId")
+    suspend fun deleteLink(bookId: Long, groupId: Long)
+
+    @Query("DELETE FROM book_group_links WHERE bookId = :bookId")
+    suspend fun deleteLinksForBook(bookId: Long)
+
+    @Query("DELETE FROM book_group_links WHERE groupId = :groupId")
+    suspend fun deleteLinksForGroup(groupId: Long)
+}
+
+@Dao
+interface FontDao {
+    @Query("SELECT * FROM custom_fonts ORDER BY importedAt ASC, id ASC")
+    fun observeFonts(): Flow<List<CustomFontEntity>>
+
+    @Query("SELECT * FROM custom_fonts WHERE id = :fontId")
+    suspend fun getFont(fontId: Long): CustomFontEntity?
+
+    @Insert
+    suspend fun insert(font: CustomFontEntity): Long
+
+    @Query("DELETE FROM custom_fonts WHERE id = :fontId")
+    suspend fun delete(fontId: Long)
 }

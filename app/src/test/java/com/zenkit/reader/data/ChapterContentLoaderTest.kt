@@ -208,4 +208,35 @@ class ChapterContentLoaderTest {
         assertEquals(1, blocks.count { it is ContentBlock.Image })
         assertEquals(1, loaded.resources.size)
     }
+
+    @Test
+    fun loadForSearchMatchesFullLoadWithoutResources() {
+        val loader = ChapterContentLoader(fileStore)
+        val content = "第一章 开始\n正文第一段。\n"
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        fileStore.file("txt-book.txt").writeBytes(bytes)
+        val txtBook = book(BookFormat.TXT, "txt-book.txt")
+        val txtChapter = Chapter(
+            index = 0,
+            title = "第一章 开始",
+            startOffset = 0L,
+            endOffset = bytes.size.toLong(),
+            charCount = content.length,
+        )
+        assertEquals(loader.load(txtBook, txtChapter).content, loader.loadForSearch(txtBook, txtChapter))
+
+        fileStore.file("full.epub").writeBytes(EpubFixtures.epub3Zip())
+        val epubBook = book(BookFormat.EPUB, "full.epub")
+        val epubChapter = Chapter(
+            index = 0,
+            title = "第一章 启程",
+            startOffset = 0L,
+            endOffset = 0L,
+            charCount = 1,
+            source = "OEBPS/Text/ch1.xhtml",
+        )
+        val full = loader.load(epubBook, epubChapter)
+        assertEquals(full.content, loader.loadForSearch(epubBook, epubChapter))
+        assertTrue(full.resources.isNotEmpty())
+    }
 }

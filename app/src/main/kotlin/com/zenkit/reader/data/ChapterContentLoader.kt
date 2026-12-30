@@ -25,11 +25,24 @@ class ChapterContentLoader(
     private val maxTotalResourceBytes: Int = MAX_TOTAL_RESOURCE_BYTES,
 ) {
     fun load(book: Book, chapter: Chapter): LoadedChapter =
-        if (book.format == BookFormat.EPUB || chapter.source.isNotBlank()) {
+        if (isEpub(book, chapter)) {
             loadEpub(book, chapter)
         } else {
             loadTxt(book, chapter)
         }
+
+    /** 正文搜索用：只解析文字内容块，不读取 EPUB 内嵌图片资源，减少内存与耗时。 */
+    fun loadForSearch(book: Book, chapter: Chapter): ChapterContent =
+        if (isEpub(book, chapter)) {
+            ZipFile(fileStore.file(book.filePath)).use { zip ->
+                EpubContentReader(ZipEpubArchive(zip)).readChapter(chapter.source)
+            }
+        } else {
+            ChapterContent.fromPlainText(TxtChapterReader(fileStore.file(book.filePath)).read(chapter))
+        }
+
+    private fun isEpub(book: Book, chapter: Chapter): Boolean =
+        book.format == BookFormat.EPUB || chapter.source.isNotBlank()
 
     private fun loadTxt(book: Book, chapter: Chapter): LoadedChapter {
         val text = TxtChapterReader(fileStore.file(book.filePath)).read(chapter)

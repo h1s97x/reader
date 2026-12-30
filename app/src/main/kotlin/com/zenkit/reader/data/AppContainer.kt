@@ -9,15 +9,33 @@ class AppContainer(context: Context) {
 
     val fileStore: BookFileStore by lazy { BookFileStore(appContext) }
 
+    val fontStore: FontFileStore by lazy { FontFileStore(appContext) }
+
     val repository: BookRepository by lazy {
         RoomBookRepository(
             bookDao = database.bookDao(),
             chapterDao = database.chapterDao(),
             progressDao = database.progressDao(),
             bookmarkDao = database.bookmarkDao(),
+            groupDao = database.groupDao(),
             fileStore = fileStore,
             transaction = { block -> database.withTransaction { block() } },
         )
+    }
+
+    val groupRepository: GroupRepository by lazy {
+        RoomGroupRepository(
+            groupDao = database.groupDao(),
+            transaction = { block -> database.withTransaction { block() } },
+        )
+    }
+
+    val fontRepository: FontRepository by lazy {
+        RoomFontRepository(fontDao = database.fontDao(), fontStore = fontStore)
+    }
+
+    val fontImporter: FontImporter by lazy {
+        FontImporter(fontRepository = fontRepository, fontStore = fontStore)
     }
 
     val importer: BookImporter by lazy {

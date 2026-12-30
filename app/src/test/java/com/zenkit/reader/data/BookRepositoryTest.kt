@@ -130,4 +130,31 @@ class BookRepositoryTest {
         val remaining = repository.observeBookmarks(bookId).first()
         assertEquals(listOf(earliest.id, late.id), remaining.map { it.id })
     }
+
+    @Test
+    fun bookmarkNoteCanBeUpdated() = runTest {
+        val bookId = repository.saveImportedBook(sampleBook(), sampleChapters())
+        val bookmark = repository.addBookmark(bookId, Locator(0, 10, "摘录"), 100L)
+        assertEquals("", bookmark.note)
+
+        repository.updateBookmarkNote(bookmark.id, "伏笔线索")
+        val updated = repository.observeBookmarks(bookId).first().single()
+        assertEquals("伏笔线索", updated.note)
+        assertEquals(bookmark.locator, updated.locator)
+    }
+
+    @Test
+    fun deleteBookClearsGroupMemberships() = runTest {
+        val groupDao = FakeGroupDao()
+        val groupRepo = RoomGroupRepository(groupDao, fakeTransaction())
+        val bookRepo = fakeRepository(fileStore, groupDao = groupDao)
+        val bookId = bookRepo.saveImportedBook(sampleBook(), sampleChapters())
+        val group = (groupRepo.createGroup("已读", 10L) as GroupCreateOutcome.Created).group
+        groupRepo.setBookGroup(bookId, group.id, true)
+        assertEquals(setOf(group.id), groupRepo.observeMemberships().first()[bookId])
+
+        bookRepo.deleteBook(bookId)
+        assertTrue(groupRepo.observeMemberships().first().isEmpty())
+        assertEquals(listOf(group.id), groupRepo.observeGroups().first().map { it.id })
+    }
 }

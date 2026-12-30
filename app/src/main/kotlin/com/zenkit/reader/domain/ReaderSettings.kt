@@ -64,4 +64,6 @@ data class ReaderSettings(
     val firstLineIndent: Boolean = true,
     val margin: ReaderMargin = ReaderMargin.STANDARD,
     val shelfSort: ShelfSort = ShelfSort.RECENT_READ,
+    /** 选中的自定义字体 id；null 表示使用内置字体族。 */
+    val customFontId: Long? = null,
 )

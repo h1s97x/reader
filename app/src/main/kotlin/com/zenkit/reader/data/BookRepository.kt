@@ -32,6 +32,8 @@ interface BookRepository {
 
     suspend fun addBookmark(bookId: Long, locator: Locator, now: Long): Bookmark
 
+    suspend fun updateBookmarkNote(bookmarkId: Long, note: String)
+
     suspend fun deleteBookmark(bookmarkId: Long)
 }
 
@@ -40,6 +42,7 @@ class RoomBookRepository(
     private val chapterDao: ChapterDao,
     private val progressDao: ProgressDao,
     private val bookmarkDao: BookmarkDao,
+    private val groupDao: GroupDao,
     private val fileStore: BookFileStore,
     private val transaction: suspend (suspend () -> Unit) -> Unit,
 ) : BookRepository {
@@ -91,6 +94,7 @@ class RoomBookRepository(
     override suspend fun deleteBook(bookId: Long) {
         val path = bookDao.getBook(bookId)?.filePath
         transaction {
+            groupDao.deleteLinksForBook(bookId)
             bookmarkDao.deleteForBook(bookId)
             progressDao.deleteForBook(bookId)
             chapterDao.deleteForBook(bookId)
@@ -109,6 +113,10 @@ class RoomBookRepository(
         )
         val id = bookmarkDao.insert(entity)
         return entity.copy(id = id).toDomain()
+    }
+
+    override suspend fun updateBookmarkNote(bookmarkId: Long, note: String) {
+        bookmarkDao.updateNote(bookmarkId, note)
     }
 
     override suspend fun deleteBookmark(bookmarkId: Long) {
