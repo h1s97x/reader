@@ -26,7 +26,7 @@
 - `:app:testDebugUnitTest`：22 个测试类、165 项单元测试全部通过（0 失败 / 0 错误 / 0 跳过）。
   - `domain`（107）：`CharsetDetectorTest` 13、`ChapterRulesTest` 6、`TxtBookIndexerTest` 14、`TxtChapterReaderTest` 5、`ParagraphsTest` 8、`BookMetaParserTest` 4、`ProgressCalculatorTest` 3、`ShelfSorterTest` 5、`ShelfFilterTest` 6、`ContentBlockTest` 8、`EpubParserTest` 14、`FontSnifferTest` 4、`BookSearcherTest` 6、`PaginatorTest` 11。
   - `data`（58）：`BookRepositoryTest` 7、`EntityMappingTest` 8、`SettingsStoreTest` 7、`TxtBookImporterTest` 8、`EpubBookImporterTest` 11、`ChapterContentLoaderTest` 9、`FontImporterTest` 5、`GroupRepositoryTest` 3。
-- `:app:assembleDebug`：构建成功，产物 `app/build/outputs/apk/debug/app-debug.apk`（12,073,998 字节）。
+- `:app:assembleDebug`：构建成功，产物 `app/build/outputs/apk/debug/app-debug.apk`（11,966,078 字节）。
 - `:app:ktlintCheck`：主源码、单测源码与 Kotlin 脚本均通过，0 项告警。
 - 本地命令：`./gradlew :app:testDebugUnitTest :app:assembleDebug :app:ktlintCheck --no-daemon --console=plain`（未运行 `gradlew --stop`，未启动模拟器）。
 
