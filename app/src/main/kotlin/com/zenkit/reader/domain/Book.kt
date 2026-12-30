@@ -1,8 +1,9 @@
 package com.zenkit.reader.domain
 
-/** 书籍格式。M0 仅支持 TXT，EPUB 留待 M1（通过 Readium 接入）。 */
+/** 书籍格式：TXT 与 EPUB（EPUB 2 / 3 由内置解析器处理）。 */
 enum class BookFormat(val label: String) {
     TXT("TXT"),
+    EPUB("EPUB"),
 }
 
 /** 书架排序方式。 */

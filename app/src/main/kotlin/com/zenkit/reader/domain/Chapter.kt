@@ -1,8 +1,9 @@
 package com.zenkit.reader.domain
 
 /**
- * 章节索引：在应用私有 UTF-8 文本文件中的字节区间，以及章节字符数。
- * 所有偏移都指向行首（合法的 UTF-8 字符边界），可按需只读取当前章节。
+ * 章节索引：TXT 记录应用私有 UTF-8 文本文件中的字节区间（偏移指向行首，可按需只读当前章节）；
+ * EPUB 记录压缩包内的条目路径 [source]，此时 [startOffset] / [endOffset] 不参与读取。
+ * [charCount] 为章节正文字符数，用于进度百分比加权。
  */
 data class Chapter(
     val index: Int,
@@ -10,6 +11,7 @@ data class Chapter(
     val startOffset: Long,
     val endOffset: Long,
     val charCount: Int,
+    val source: String = "",
 ) {
     val byteLength: Long get() = (endOffset - startOffset).coerceAtLeast(0L)
 }

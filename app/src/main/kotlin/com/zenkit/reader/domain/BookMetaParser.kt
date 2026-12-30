@@ -5,11 +5,12 @@ import kotlin.math.roundToInt
 /** 导入文件名解析：从文件名推断书名与作者（尽力而为，解析不到作者时为 null）。 */
 object BookMetaParser {
     private val bracketPattern = Regex("^《(.+?)》\\s*(.*)$")
+    private val extensionPattern = Regex("\\.(txt|epub)$", RegexOption.IGNORE_CASE)
     private val separators = listOf(" - ", " — ", " – ", "_")
 
     fun parseFileName(fileName: String): Pair<String, String?> {
         val leaf = fileName.substringAfterLast('/').substringAfterLast('\\').trim()
-        val base = leaf.removeSuffix(".txt").removeSuffix(".TXT").trim().ifEmpty { "未命名" }
+        val base = leaf.replace(extensionPattern, "").trim().ifEmpty { "未命名" }
         bracketPattern.matchEntire(base)?.let { match ->
             val title = match.groupValues[1].trim().ifEmpty { base }
             return title to cleanAuthor(match.groupValues[2])
