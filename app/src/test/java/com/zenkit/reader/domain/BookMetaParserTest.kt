@@ -23,6 +23,8 @@ class BookMetaParserTest {
     @Test
     fun stripsPathAndSuffix() {
         assertEquals("书名" to null, BookMetaParser.parseFileName("书名.TXT"))
+        assertEquals("书名" to null, BookMetaParser.parseFileName("书名.epub"))
+        assertEquals("书名" to null, BookMetaParser.parseFileName("书名.EPUB"))
         assertEquals("书名" to null, BookMetaParser.parseFileName("/storage/emulated/0/Download/书名.txt"))
         assertEquals("书名" to null, BookMetaParser.parseFileName("C:\\books\\书名.txt"))
         assertEquals("notes" to null, BookMetaParser.parseFileName("notes"))

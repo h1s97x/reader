@@ -30,12 +30,31 @@ class EntityMappingTest {
     }
 
     @Test
+    fun epubBookRoundTrip() {
+        val book = Book(
+            id = 8L,
+            title = "EPUB 书",
+            author = "作者乙",
+            format = BookFormat.EPUB,
+            fileName = "EPUB 书.epub",
+            filePath = "uuid.epub",
+            encoding = "EPUB 3",
+            charCount = 300L,
+            chapterCount = 2,
+            importedAt = 110L,
+            lastReadAt = null,
+        )
+        assertEquals(book, book.toEntity().toDomain())
+        assertEquals("EPUB", book.toEntity().format)
+    }
+
+    @Test
     fun unknownFormatFallsBackToTxt() {
         val entity = BookEntity(
             id = 1L,
             title = "旧书",
             author = null,
-            format = "EPUB",
+            format = "PDF",
             fileName = "old.txt",
             filePath = "old.txt",
             encoding = "UTF-8",
@@ -53,8 +72,24 @@ class EntityMappingTest {
         val entity = chapter.toEntity(bookId = 9L)
         assertEquals(9L, entity.bookId)
         assertEquals(3, entity.chapterIndex)
+        assertEquals("", entity.source)
         assertEquals(chapter, entity.toDomain())
         assertEquals(160L, entity.toDomain().byteLength)
+    }
+
+    @Test
+    fun chapterRoundTripCarriesEpubSource() {
+        val chapter = Chapter(
+            index = 0,
+            title = "第一章",
+            startOffset = 0L,
+            endOffset = 0L,
+            charCount = 50,
+            source = "OEBPS/Text/chapter1.xhtml",
+        )
+        val entity = chapter.toEntity(bookId = 5L)
+        assertEquals("OEBPS/Text/chapter1.xhtml", entity.source)
+        assertEquals(chapter, entity.toDomain())
     }
 
     @Test
