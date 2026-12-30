@@ -21,12 +21,12 @@
 - Gradle 缓存：声明 `gradle:/root/.gradle:copy-on-write` 数据卷。
 - 同步：`tencentcom/git-sync` 将 `main` 同步到 `https://github.com/h1s97x/reader.git`，凭据来自密钥仓库 `secret-env`。
 
-## 本地基线（2026-12-31，M1 / 0.0.2）
+## 本地基线（2026-12-31，M2 / 0.0.3）
 
-- `:app:testDebugUnitTest`：17 个测试类、136 项单元测试全部通过（0 失败 / 0 错误 / 0 跳过）。
-  - `domain`（91）：`CharsetDetectorTest` 13、`ChapterRulesTest` 6、`TxtBookIndexerTest` 14、`TxtChapterReaderTest` 5、`ParagraphsTest` 8、`BookMetaParserTest` 4、`ProgressCalculatorTest` 3、`ShelfSorterTest` 5、`ContentBlockTest` 8、`EpubParserTest` 14、`PaginatorTest` 11。
-  - `data`（45）：`BookRepositoryTest` 5、`EntityMappingTest` 7、`SettingsStoreTest` 6、`TxtBookImporterTest` 8、`EpubBookImporterTest` 11、`ChapterContentLoaderTest` 8。
-- `:app:assembleDebug`：构建成功，产物 `app/build/outputs/apk/debug/app-debug.apk`（11,834,888 字节）。
+- `:app:testDebugUnitTest`：22 个测试类、165 项单元测试全部通过（0 失败 / 0 错误 / 0 跳过）。
+  - `domain`（107）：`CharsetDetectorTest` 13、`ChapterRulesTest` 6、`TxtBookIndexerTest` 14、`TxtChapterReaderTest` 5、`ParagraphsTest` 8、`BookMetaParserTest` 4、`ProgressCalculatorTest` 3、`ShelfSorterTest` 5、`ShelfFilterTest` 6、`ContentBlockTest` 8、`EpubParserTest` 14、`FontSnifferTest` 4、`BookSearcherTest` 6、`PaginatorTest` 11。
+  - `data`（58）：`BookRepositoryTest` 7、`EntityMappingTest` 8、`SettingsStoreTest` 7、`TxtBookImporterTest` 8、`EpubBookImporterTest` 11、`ChapterContentLoaderTest` 9、`FontImporterTest` 5、`GroupRepositoryTest` 3。
+- `:app:assembleDebug`：构建成功，产物 `app/build/outputs/apk/debug/app-debug.apk`（12,073,998 字节）。
 - `:app:ktlintCheck`：主源码、单测源码与 Kotlin 脚本均通过，0 项告警。
 - 本地命令：`./gradlew :app:testDebugUnitTest :app:assembleDebug :app:ktlintCheck --no-daemon --console=plain`（未运行 `gradlew --stop`，未启动模拟器）。
 
@@ -40,17 +40,17 @@
   ```
 
   报告位置：`app/build/reports/kover/htmlDebug/index.html`、`app/build/reports/kover/reportDebug.xml`。报告任务会自动触发该构建变体的单元测试。
-- 基线（2026-12-31，`:app` debug 变体，136 项 JVM 单元测试）：
+- 基线（2026-12-31，`:app` debug 变体，165 项 JVM 单元测试）：
 
   | 指标 | 已覆盖 / 总数 | 覆盖率 |
   | --- | --- | --- |
-  | 行（LINE） | 1580 / 3751 | 42.12% |
-  | 指令（INSTRUCTION） | 11304 / 31738 | 35.62% |
-  | 分支（BRANCH） | 747 / 1847 | 40.44% |
-  | 方法（METHOD） | 269 / 606 | 44.39% |
-  | 类（CLASS） | 101 / 183 | 55.19% |
+  | 行（LINE） | 1837 / 5115 | 35.91% |
+  | 指令（INSTRUCTION） | 13165 / 45607 | 28.87% |
+  | 分支（BRANCH） | 845 / 2444 | 34.57% |
+  | 方法（METHOD） | 332 / 837 | 39.67% |
+  | 类（CLASS） | 128 / 237 | 54.01% |
 
-  上一基线（0.0.1，80 项测试）行覆盖率为 27.01%（646 / 2392）。
+  上一基线（0.0.2，136 项测试）行覆盖率为 42.12%（1580 / 3751）；更早基线（0.0.1，80 项测试）行覆盖率为 27.01%（646 / 2392）。
 
 - 说明：只统计本地 JVM 单元测试（不含 `androidTest` / 真机插桩测试），范围包含 Compose UI、Room/KSP 生成代码与 `BuildConfig` 等；本基线用于后续趋势对比，暂未配置 `koverVerify` 门禁阈值。
 
@@ -63,6 +63,7 @@
 
 ## 版本与依赖
 
-- 版本号：`gradle.properties` 中 `VERSION_NAME=0.0.2`、`VERSION_CODE=2`、`APP_ID=com.zenkit.reader`。
+- 版本号：`gradle.properties` 中 `VERSION_NAME=0.0.3`、`VERSION_CODE=3`、`APP_ID=com.zenkit.reader`。
+- 数据库：Room `reader.db` 版本 3，提供 1 → 2 与 2 → 3 迁移（v3 新增书签备注列、书架分组表、分组关联表与自定义字体表）。
 - 依赖：Compose（activity-compose 1.13.0、foundation/ui 1.7.8、material3 1.4.0）、Lifecycle 2.10.0、Room 2.8.5（KSP）、DataStore Preferences 1.3.0、Coroutines 1.11.0、`com.github.h1s97x:common:v0.1.0`；单测使用 `kotlin("test-junit")` 与 `kotlinx-coroutines-test`，全部为宽松许可（Apache-2.0 / BSD 等）。
 - 应用未引入 `material-icons`，界面图标由 `ReaderIcons.kt` 以 `ImageVector` 自绘；启动图标目前为占位矢量资源，待替换正式资产。
