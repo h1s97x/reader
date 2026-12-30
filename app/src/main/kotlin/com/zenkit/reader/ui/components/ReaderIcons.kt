@@ -1,0 +1,279 @@
+package com.zenkit.reader.ui.components
+
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/** 套件不依赖 material-icons-extended，这里按统一线性风格自绘所需的少量矢量图标。 */
+enum class ReaderIconKind(val vector: ImageVector) {
+    Back(
+        build("Back") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(19f, 11f)
+                lineTo(7.83f, 11f)
+                lineTo(13.42f, 5.41f)
+                lineTo(12f, 4f)
+                lineTo(4f, 12f)
+                lineTo(12f, 20f)
+                lineTo(13.41f, 18.59f)
+                lineTo(7.83f, 13f)
+                lineTo(19f, 13f)
+                close()
+            }
+        },
+    ),
+    Plus(
+        build("Plus") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(19f, 13f)
+                lineTo(13f, 13f)
+                lineTo(13f, 19f)
+                lineTo(11f, 19f)
+                lineTo(11f, 13f)
+                lineTo(5f, 13f)
+                lineTo(5f, 11f)
+                lineTo(11f, 11f)
+                lineTo(11f, 5f)
+                lineTo(13f, 5f)
+                lineTo(13f, 11f)
+                lineTo(19f, 11f)
+                close()
+            }
+        },
+    ),
+    Close(
+        build("Close") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(19f, 6.41f)
+                lineTo(17.59f, 5f)
+                lineTo(12f, 10.59f)
+                lineTo(6.41f, 5f)
+                lineTo(5f, 6.41f)
+                lineTo(10.59f, 12f)
+                lineTo(5f, 17.59f)
+                lineTo(6.41f, 19f)
+                lineTo(12f, 13.41f)
+                lineTo(17.59f, 19f)
+                lineTo(19f, 17.59f)
+                lineTo(13.41f, 12f)
+                close()
+            }
+        },
+    ),
+    Trash(
+        build("Trash") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(6f, 19f)
+                curveTo(6f, 20.1f, 6.9f, 21f, 8f, 21f)
+                lineTo(16f, 21f)
+                curveTo(17.1f, 21f, 18f, 20.1f, 18f, 19f)
+                lineTo(18f, 7f)
+                lineTo(6f, 7f)
+                close()
+                moveTo(19f, 4f)
+                lineTo(15.5f, 4f)
+                lineTo(14.5f, 3f)
+                lineTo(9.5f, 3f)
+                lineTo(8.5f, 4f)
+                lineTo(5f, 4f)
+                lineTo(5f, 6f)
+                lineTo(19f, 6f)
+                close()
+            }
+        },
+    ),
+    Sort(
+        build("Sort") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(4f, 6f)
+                lineTo(20f, 6f)
+                lineTo(20f, 8f)
+                lineTo(4f, 8f)
+                close()
+                moveTo(4f, 11f)
+                lineTo(15f, 11f)
+                lineTo(15f, 13f)
+                lineTo(4f, 13f)
+                close()
+                moveTo(4f, 16f)
+                lineTo(10f, 16f)
+                lineTo(10f, 18f)
+                lineTo(4f, 18f)
+                close()
+            }
+        },
+    ),
+    Settings(
+        build("Settings") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(3f, 6f)
+                lineTo(7f, 6f)
+                lineTo(7f, 4.5f)
+                lineTo(11f, 4.5f)
+                lineTo(11f, 6f)
+                lineTo(21f, 6f)
+                lineTo(21f, 8f)
+                lineTo(11f, 8f)
+                lineTo(11f, 9.5f)
+                lineTo(7f, 9.5f)
+                lineTo(7f, 8f)
+                lineTo(3f, 8f)
+                close()
+                moveTo(3f, 11f)
+                lineTo(13f, 11f)
+                lineTo(13f, 9.5f)
+                lineTo(17f, 9.5f)
+                lineTo(17f, 11f)
+                lineTo(21f, 11f)
+                lineTo(21f, 13f)
+                lineTo(17f, 13f)
+                lineTo(17f, 14.5f)
+                lineTo(13f, 14.5f)
+                lineTo(13f, 13f)
+                lineTo(3f, 13f)
+                close()
+                moveTo(3f, 16f)
+                lineTo(7f, 16f)
+                lineTo(7f, 14.5f)
+                lineTo(11f, 14.5f)
+                lineTo(11f, 16f)
+                lineTo(21f, 16f)
+                lineTo(21f, 18f)
+                lineTo(11f, 18f)
+                lineTo(11f, 19.5f)
+                lineTo(7f, 19.5f)
+                lineTo(7f, 18f)
+                lineTo(3f, 18f)
+                close()
+            }
+        },
+    ),
+    Bookmark(
+        build("Bookmark") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(17f, 3f)
+                lineTo(7f, 3f)
+                curveTo(5.9f, 3f, 5f, 3.9f, 5f, 5f)
+                lineTo(5f, 21f)
+                lineTo(12f, 17f)
+                lineTo(19f, 21f)
+                lineTo(19f, 5f)
+                curveTo(19f, 3.9f, 18.1f, 3f, 17f, 3f)
+                close()
+            }
+        },
+    ),
+    Toc(
+        build("Toc") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(3f, 5f)
+                lineTo(21f, 5f)
+                lineTo(21f, 7f)
+                lineTo(3f, 7f)
+                close()
+                moveTo(3f, 11f)
+                lineTo(21f, 11f)
+                lineTo(21f, 13f)
+                lineTo(3f, 13f)
+                close()
+                moveTo(3f, 17f)
+                lineTo(21f, 17f)
+                lineTo(21f, 19f)
+                lineTo(3f, 19f)
+                close()
+            }
+        },
+    ),
+    Check(
+        build("Check") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(9f, 16.17f)
+                lineTo(4.83f, 12f)
+                lineTo(3.41f, 13.41f)
+                lineTo(9f, 19f)
+                lineTo(21f, 7f)
+                lineTo(19.59f, 5.59f)
+                close()
+            }
+        },
+    ),
+    ChevronLeft(
+        build("ChevronLeft") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(15.41f, 7.41f)
+                lineTo(14f, 6f)
+                lineTo(8f, 12f)
+                lineTo(14f, 18f)
+                lineTo(15.41f, 16.59f)
+                lineTo(10.83f, 12f)
+                close()
+            }
+        },
+    ),
+    ChevronRight(
+        build("ChevronRight") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(8.59f, 16.59f)
+                lineTo(10f, 18f)
+                lineTo(16f, 12f)
+                lineTo(10f, 6f)
+                lineTo(8.59f, 7.41f)
+                lineTo(13.17f, 12f)
+                close()
+            }
+        },
+    ),
+    Book(
+        build("Book") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(18f, 2f)
+                lineTo(6f, 2f)
+                curveTo(4.9f, 2f, 4f, 2.9f, 4f, 4f)
+                lineTo(4f, 20f)
+                curveTo(4f, 21.1f, 4.9f, 22f, 6f, 22f)
+                lineTo(18f, 22f)
+                curveTo(19.1f, 22f, 20f, 21.1f, 20f, 20f)
+                lineTo(20f, 4f)
+                curveTo(20f, 2.9f, 19.1f, 2f, 18f, 2f)
+                close()
+                moveTo(18f, 20f)
+                lineTo(6f, 20f)
+                lineTo(6f, 18f)
+                lineTo(18f, 18f)
+                close()
+            }
+        },
+    ),
+}
+
+private fun build(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
+    ImageVector.Builder(
+        name = "Reader/$name",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply(block).build()
+
+@Composable
+fun ReaderIcon(
+    kind: ReaderIconKind,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    tint: Color = Color.Unspecified,
+    size: Dp = 22.dp,
+) {
+    Icon(
+        imageVector = kind.vector,
+        contentDescription = contentDescription,
+        modifier = modifier.size(size),
+        tint = tint,
+    )
+}

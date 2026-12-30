@@ -1,0 +1,58 @@
+package com.zenkit.reader
+
+import android.graphics.Color
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.zenkit.reader.domain.ThemeMode
+import com.zenkit.reader.ui.ReaderApp
+import com.zenkit.reader.ui.ReaderViewModel
+import com.zenkit.reader.ui.theme.ReaderTheme
+
+class MainActivity : ComponentActivity() {
+    private val viewModel: ReaderViewModel by viewModels {
+        val container = (application as ReaderApplication).container
+        ReaderViewModel.factory(
+            repository = container.repository,
+            settingsStore = container.settingsStore,
+            importer = container.importer,
+            fileStore = container.fileStore,
+        )
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val shelfState by viewModel.shelfState.collectAsStateWithLifecycle()
+            val darkTheme = when (shelfState.settings.themeMode) {
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+            // Keep status / navigation bar icon contrast in sync with the in-app theme,
+            // including when the user forces light or dark against the system setting.
+            LaunchedEffect(darkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { darkTheme },
+                    navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { darkTheme },
+                )
+            }
+            ReaderTheme(darkTheme = darkTheme) {
+                ReaderApp(viewModel = viewModel)
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        viewModel.saveNow()
+    }
+}
