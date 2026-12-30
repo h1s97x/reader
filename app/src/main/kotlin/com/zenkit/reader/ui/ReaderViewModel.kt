@@ -7,11 +7,11 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.zenkit.reader.data.BookFileStore
+import com.zenkit.reader.data.BookImporter
 import com.zenkit.reader.data.BookRepository
+import com.zenkit.reader.data.ChapterContentLoader
 import com.zenkit.reader.data.ImportOutcome
 import com.zenkit.reader.data.SettingsStore
-import com.zenkit.reader.data.TxtBookImporter
 import com.zenkit.reader.domain.Book
 import com.zenkit.reader.domain.Bookmark
 import com.zenkit.reader.domain.Chapter
@@ -23,9 +23,8 @@ import com.zenkit.reader.domain.ShelfBook
 import com.zenkit.reader.domain.ShelfSort
 import com.zenkit.reader.domain.ShelfSorter
 import com.zenkit.reader.domain.ThemeMode
-import com.zenkit.reader.domain.text.Paragraph
-import com.zenkit.reader.domain.text.Paragraphs
-import com.zenkit.reader.domain.text.TxtChapterReader
+import com.zenkit.reader.domain.content.ChapterContent
+import com.zenkit.reader.domain.content.ContentOutline
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -62,26 +61,37 @@ sealed interface ReaderUiState {
         val book: Book,
         val chapters: List<Chapter>,
         val chapterIndex: Int,
-        val paragraphs: List<Paragraph>,
+        val content: ChapterContent,
+        val resources: Map<String, ByteArray>,
         val bookmarks: List<Bookmark>,
-        val currentParagraphIndex: Int,
-        val scrollTarget: Int,
-        val scrollKey: Long,
+        val currentCharOffset: Int,
+        val currentPageEndOffset: Int,
+        val currentExcerpt: String,
+        val targetCharOffset: Int,
+        val contentKey: Long,
     ) : ReaderUiState {
         val chapter: Chapter? get() = chapters.getOrNull(chapterIndex)
         val chapterTitle: String get() = chapter?.title ?: "正文"
+
+        /** 当前页范围内已存在的书签（页范围 [currentCharOffset, currentPageEndOffset)）。 */
+        fun pageBookmark(): Bookmark? {
+            val endExclusive = maxOf(currentPageEndOffset, currentCharOffset + 1)
+            return bookmarks.firstOrNull {
+                it.locator.chapterIndex == chapterIndex && it.locator.charOffset in currentCharOffset until endExclusive
+            }
+        }
     }
 }
 
 /**
- * 单 ViewModel 承载书架与阅读页：书架数据来自 Repository 的 Flow 组合，阅读页按章懒加载正文，
- * 滚动段落变化防抖保存进度，退出或切章立即落库。
+ * 单 ViewModel 承载书架与阅读页：书架数据来自 Repository 的 Flow 组合，阅读页按章懒加载内容
+ * （TXT 字节区间 / EPUB 压缩包条目），翻页位置变化防抖保存进度，退出或切章立即落库。
  */
 class ReaderViewModel(
     private val repository: BookRepository,
     private val settingsStore: SettingsStore,
-    private val importer: TxtBookImporter,
-    private val fileStore: BookFileStore,
+    private val importer: BookImporter,
+    private val contentLoader: ChapterContentLoader,
     private val savedStateHandle: SavedStateHandle,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
@@ -111,7 +121,7 @@ class ReaderViewModel(
 
     private var bookmarksJob: Job? = null
     private var saveJob: Job? = null
-    private var scrollKey = 0L
+    private var contentKey = 0L
 
     init {
         savedStateHandle.get<Long>(KEY_OPEN_BOOK_ID)?.let { openBook(it) }
@@ -152,6 +162,11 @@ class ReaderViewModel(
 
     fun setFontSize(size: ReaderFontSize) {
         viewModelScope.launch { runCatching { settingsStore.setFontSize(size) } }
+    }
+
+    /** 保存整套排版 / 主题 / 排序设置，阅读页与书架即时生效。 */
+    fun updateSettings(settings: ReaderSettings) {
+        viewModelScope.launch { runCatching { settingsStore.save(settings) } }
     }
 
     // ---- 阅读页 ----
@@ -232,15 +247,23 @@ class ReaderViewModel(
         loadChapter(state.book, state.chapters, chapterIndex, bookmark.locator.charOffset)
     }
 
-    fun onVisibleParagraphChanged(index: Int) {
+    /** 阅读页分页完成后回调：报告当前页起止字符偏移，更新摘录并防抖保存进度。 */
+    fun onPageChanged(startOffset: Int, endOffset: Int) {
         val state = _readerState.value as? ReaderUiState.Open ?: return
-        val clamped = index.coerceIn(0, (state.paragraphs.size - 1).coerceAtLeast(0))
-        if (clamped == state.currentParagraphIndex) return
+        val blocks = state.content.blocks
+        val start = ContentOutline.clampOffset(blocks, startOffset)
+        val end = ContentOutline.clampOffset(blocks, endOffset).coerceAtLeast(start)
+        if (start == state.currentCharOffset && end == state.currentPageEndOffset) return
+        val excerpt = ContentOutline.excerptAt(blocks, start)
         _readerState.update { current ->
             if (current is ReaderUiState.Open && current.book.id == state.book.id &&
-                current.chapterIndex == state.chapterIndex
+                current.chapterIndex == state.chapterIndex && current.contentKey == state.contentKey
             ) {
-                current.copy(currentParagraphIndex = clamped)
+                current.copy(
+                    currentCharOffset = start,
+                    currentPageEndOffset = end,
+                    currentExcerpt = excerpt,
+                )
             } else {
                 current
             }
@@ -252,23 +275,24 @@ class ReaderViewModel(
         }
     }
 
+    /** 当前页已有书签则移除，否则在当前页起始偏移添加书签。 */
     fun toggleBookmark() {
         val state = _readerState.value as? ReaderUiState.Open ?: return
-        val paragraph = state.paragraphs.getOrNull(state.currentParagraphIndex)
-        val offset = paragraph?.startOffset ?: 0
-        val existing = state.bookmarks.firstOrNull {
-            it.locator.chapterIndex == state.chapterIndex && it.locator.charOffset == offset
-        }
+        val existing = state.pageBookmark()
         viewModelScope.launch {
             if (existing != null) {
                 runCatching { repository.deleteBookmark(existing.id) }
                     .onSuccess { emitMessage("已移除书签") }
                     .onFailure { emitMessage("书签操作失败") }
             } else {
+                val offset = ContentOutline.clampOffset(state.content.blocks, state.currentCharOffset)
+                val excerpt = state.currentExcerpt.ifBlank {
+                    ContentOutline.excerptAt(state.content.blocks, offset)
+                }
                 val locator = Locator(
                     chapterIndex = state.chapterIndex,
                     charOffset = offset,
-                    excerpt = paragraph?.let { Paragraphs.excerpt(it.text) } ?: "",
+                    excerpt = excerpt,
                 )
                 runCatching { repository.addBookmark(state.book.id, locator, clock()) }
                     .onSuccess { emitMessage("已添加书签") }
@@ -303,29 +327,30 @@ class ReaderViewModel(
                 _readerState.value = ReaderUiState.Failed(book.id, "章节不存在")
                 return@launch
             }
-            val read = runCatching {
-                withContext(Dispatchers.IO) {
-                    TxtChapterReader(fileStore.file(book.filePath)).read(chapter)
-                }
-            }
-            val text = read.getOrElse { error ->
+            val loaded = runCatching {
+                withContext(Dispatchers.IO) { contentLoader.load(book, chapter) }
+            }.getOrElse { error ->
                 _readerState.value = ReaderUiState.Failed(book.id, "无法读取正文：${error.message ?: "文件缺失"}")
                 return@launch
             }
-            val paragraphs = Paragraphs.split(text)
-            val target = if (charOffset > 0) Paragraphs.paragraphIndexAt(paragraphs, charOffset) else 0
+            val content = loaded.content
+            val target = if (charOffset > 0) ContentOutline.clampOffset(content.blocks, charOffset) else 0
+            val excerpt = ContentOutline.excerptAt(content.blocks, target)
             val existing = _readerState.value as? ReaderUiState.Open
             val bookmarks = if (existing != null && existing.book.id == book.id) existing.bookmarks else emptyList()
-            scrollKey++
+            contentKey++
             _readerState.value = ReaderUiState.Open(
                 book = book,
                 chapters = chapters,
                 chapterIndex = chapterIndex,
-                paragraphs = paragraphs,
+                content = content,
+                resources = loaded.resources,
                 bookmarks = bookmarks,
-                currentParagraphIndex = target.coerceIn(0, (paragraphs.size - 1).coerceAtLeast(0)),
-                scrollTarget = target,
-                scrollKey = scrollKey,
+                currentCharOffset = target,
+                currentPageEndOffset = target,
+                currentExcerpt = excerpt,
+                targetCharOffset = target,
+                contentKey = contentKey,
             )
             persistCurrent()
         }
@@ -337,9 +362,8 @@ class ReaderViewModel(
     }
 
     private suspend fun persistState(state: ReaderUiState.Open) {
-        val paragraph = state.paragraphs.getOrNull(state.currentParagraphIndex)
-        val charOffset = paragraph?.startOffset ?: 0
-        val excerpt = paragraph?.let { Paragraphs.excerpt(it.text) } ?: ""
+        val charOffset = ContentOutline.clampOffset(state.content.blocks, state.currentCharOffset)
+        val excerpt = state.currentExcerpt.ifBlank { ContentOutline.excerptAt(state.content.blocks, charOffset) }
         val percent = ProgressCalculator.percent(state.chapters, state.chapterIndex, charOffset)
         runCatching {
             repository.saveProgress(
@@ -362,15 +386,15 @@ class ReaderViewModel(
         fun factory(
             repository: BookRepository,
             settingsStore: SettingsStore,
-            importer: TxtBookImporter,
-            fileStore: BookFileStore,
+            importer: BookImporter,
+            contentLoader: ChapterContentLoader,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ReaderViewModel(
                     repository = repository,
                     settingsStore = settingsStore,
                     importer = importer,
-                    fileStore = fileStore,
+                    contentLoader = contentLoader,
                     savedStateHandle = createSavedStateHandle(),
                 )
             }

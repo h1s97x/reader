@@ -1,10 +1,13 @@
 package com.zenkit.reader.ui
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,23 +37,64 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zenkit.reader.domain.Bookmark
-import com.zenkit.reader.domain.ReaderFontSize
+import com.zenkit.reader.domain.ReaderFontFamily
+import com.zenkit.reader.domain.ReaderSettings
+import com.zenkit.reader.domain.content.BlockAlign
+import com.zenkit.reader.domain.content.ContentBlock
+import com.zenkit.reader.domain.pagination.LayoutSpec
+import com.zenkit.reader.domain.pagination.LineBreaker
+import com.zenkit.reader.domain.pagination.LineSpec
+import com.zenkit.reader.domain.pagination.MeasuredLine
+import com.zenkit.reader.domain.pagination.Page
+import com.zenkit.reader.domain.pagination.PageElement
+import com.zenkit.reader.domain.pagination.Paginator
+import com.zenkit.reader.domain.pagination.lineSpec
 import com.zenkit.reader.ui.components.ReaderIcon
 import com.zenkit.reader.ui.components.ReaderIconKind
+import com.zenkit.reader.ui.components.ReaderSettingsContent
 import com.zenkit.reader.ui.theme.LocalReaderPalette
+import com.zenkit.reader.ui.theme.ReaderPaperColors
+import com.zenkit.reader.ui.theme.readerPaperColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -57,36 +103,35 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun ReaderScreen(
     state: ReaderUiState.Open,
-    fontSize: ReaderFontSize,
+    settings: ReaderSettings,
     snackbarHostState: SnackbarHostState,
     onBack: () -> Unit,
     onPrevChapter: () -> Unit,
     onNextChapter: () -> Unit,
-    onVisibleParagraphChanged: (Int) -> Unit,
+    onPageChanged: (Int, Int) -> Unit,
     onToggleBookmark: () -> Unit,
     onRemoveBookmark: (Long) -> Unit,
     onJumpToBookmark: (Bookmark) -> Unit,
     onJumpToChapter: (Int) -> Unit,
+    onSettingsChange: (ReaderSettings) -> Unit,
 ) {
     val palette = LocalReaderPalette.current
+    val paper = readerPaperColors(settings.background, palette.isDark)
     var showToc by remember { mutableStateOf(false) }
     var showBookmarks by remember { mutableStateOf(false) }
-
-    val currentOffset = state.paragraphs.getOrNull(state.currentParagraphIndex)?.startOffset ?: 0
-    val bookmarked = state.bookmarks.any {
-        it.locator.chapterIndex == state.chapterIndex && it.locator.charOffset == currentOffset
-    }
+    var showSettings by remember { mutableStateOf(false) }
+    val bookmarked = state.pageBookmark() != null
 
     Scaffold(
-        containerColor = palette.paper,
+        containerColor = paper.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = palette.paper,
-                    titleContentColor = palette.text,
-                    navigationIconContentColor = palette.text,
-                    actionIconContentColor = palette.text,
+                    containerColor = paper.background,
+                    titleContentColor = paper.text,
+                    navigationIconContentColor = paper.text,
+                    actionIconContentColor = paper.text,
                 ),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -97,7 +142,7 @@ fun ReaderScreen(
                     Column {
                         Text(
                             text = state.chapterTitle,
-                            color = palette.text,
+                            color = paper.text,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -105,7 +150,7 @@ fun ReaderScreen(
                         )
                         Text(
                             text = state.book.title,
-                            color = palette.muted,
+                            color = paper.muted,
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -113,11 +158,18 @@ fun ReaderScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showSettings = true }) {
+                        ReaderIcon(
+                            kind = ReaderIconKind.Tune,
+                            contentDescription = "排版设置",
+                            tint = paper.text,
+                        )
+                    }
                     IconButton(onClick = onToggleBookmark) {
                         ReaderIcon(
                             kind = ReaderIconKind.Bookmark,
                             contentDescription = if (bookmarked) "移除书签" else "添加书签",
-                            tint = if (bookmarked) palette.accent else palette.text,
+                            tint = if (bookmarked) palette.accent else paper.text,
                         )
                     }
                 },
@@ -134,30 +186,52 @@ fun ReaderScreen(
             )
         },
     ) { padding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .background(palette.paper),
+                .background(paper.background),
         ) {
-            if (state.paragraphs.isEmpty()) {
+            if (state.content.blocks.isEmpty()) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
+                    modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(text = "（本章暂无正文）", color = palette.muted, fontSize = 14.sp)
+                    Text(text = "（本章暂无正文）", color = paper.muted, fontSize = 14.sp)
                 }
             } else {
                 ReaderContent(
                     state = state,
-                    fontSize = fontSize,
-                    onVisibleParagraphChanged = onVisibleParagraphChanged,
-                    modifier = Modifier.weight(1f),
+                    settings = settings,
+                    paper = paper,
+                    onPageChanged = onPageChanged,
+                    onPrevChapter = onPrevChapter,
+                    onNextChapter = onNextChapter,
                 )
             }
         }
+    }
+
+    if (showSettings) {
+        AlertDialog(
+            onDismissRequest = { showSettings = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.text,
+            textContentColor = palette.text,
+            title = { Text("排版设置") },
+            text = {
+                ReaderSettingsContent(
+                    settings = settings,
+                    onSettingsChange = onSettingsChange,
+                    showShelfSort = false,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showSettings = false }) {
+                    Text("完成", color = palette.accent, fontWeight = FontWeight.SemiBold)
+                }
+            },
+        )
     }
 
     if (showToc) {
@@ -184,43 +258,345 @@ fun ReaderScreen(
     }
 }
 
+private data class MeasuredParagraph(val layout: TextLayoutResult, val lines: List<MeasuredLine>)
+
+private data class MeasureKey(val text: String, val spec: LineSpec)
+
+private data class ChapterLayout(
+    val pages: List<Page>,
+    val paragraphLayouts: Map<Int, TextLayoutResult>,
+)
+
+private fun BlockAlign.toTextAlign(): TextAlign = when (this) {
+    BlockAlign.START -> TextAlign.Start
+    BlockAlign.CENTER -> TextAlign.Center
+    BlockAlign.END -> TextAlign.End
+    BlockAlign.JUSTIFY -> TextAlign.Justify
+}
+
+private fun readerFontFamily(family: ReaderFontFamily): FontFamily = when (family) {
+    ReaderFontFamily.DEFAULT -> FontFamily.Default
+    ReaderFontFamily.SERIF -> FontFamily.Serif
+    ReaderFontFamily.SANS -> FontFamily.SansSerif
+    ReaderFontFamily.MONOSPACE -> FontFamily.Monospace
+}
+
 @Composable
 private fun ReaderContent(
     state: ReaderUiState.Open,
-    fontSize: ReaderFontSize,
-    onVisibleParagraphChanged: (Int) -> Unit,
-    modifier: Modifier = Modifier,
+    settings: ReaderSettings,
+    paper: ReaderPaperColors,
+    onPageChanged: (Int, Int) -> Unit,
+    onPrevChapter: () -> Unit,
+    onNextChapter: () -> Unit,
 ) {
-    val palette = LocalReaderPalette.current
-    val listState = rememberLazyListState()
-    val bodySize = fontSize.bodySp.sp
-    val lineHeight = bodySize * 1.8f
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val fontFamily = remember(settings.fontFamily) { readerFontFamily(settings.fontFamily) }
+    val bodyFontSizePx = with(density) { settings.fontSize.bodySp.sp.toPx() }
+    val paragraphSpacingPx = with(density) { settings.paragraphSpacing.dp.dp.toPx() }
+    var pageSize by remember { mutableStateOf(IntSize.Zero) }
 
-    LaunchedEffect(state.scrollKey, listState) {
-        val index = state.scrollTarget.coerceIn(0, (state.paragraphs.size - 1).coerceAtLeast(0))
-        listState.scrollToItem(index)
-        snapshotFlow { listState.firstVisibleItemIndex }.collect { visible ->
-            onVisibleParagraphChanged(visible)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(paper.background)
+            .padding(horizontal = settings.margin.horizontalDp.dp, vertical = 10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { pageSize = it },
+        ) {
+            if (pageSize.width > 0 && pageSize.height > 0) {
+                val chapterLayout = remember(
+                    state.contentKey,
+                    pageSize,
+                    bodyFontSizePx,
+                    settings.lineSpacing,
+                    paragraphSpacingPx,
+                    settings.firstLineIndent,
+                    fontFamily,
+                    paper.text,
+                ) {
+                    buildChapterLayout(
+                        state = state,
+                        settings = settings,
+                        paper = paper,
+                        density = density,
+                        textMeasurer = textMeasurer,
+                        fontFamily = fontFamily,
+                        bodyFontSizePx = bodyFontSizePx,
+                        paragraphSpacingPx = paragraphSpacingPx,
+                        pageWidthPx = pageSize.width.toFloat(),
+                        pageHeightPx = pageSize.height.toFloat(),
+                    )
+                }
+                val pages = chapterLayout.pages
+                if (pages.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(text = "（本章暂无正文）", color = paper.muted, fontSize = 14.sp)
+                    }
+                } else {
+                    key(
+                        state.contentKey,
+                        pageSize,
+                        bodyFontSizePx,
+                        settings.lineSpacing,
+                        paragraphSpacingPx,
+                        settings.firstLineIndent,
+                        fontFamily,
+                        paper.text,
+                    ) {
+                        PagedReader(
+                            state = state,
+                            pages = pages,
+                            paragraphLayouts = chapterLayout.paragraphLayouts,
+                            paper = paper,
+                            pageWidthPx = pageSize.width.toFloat(),
+                            onPageChanged = onPageChanged,
+                            onPrevChapter = onPrevChapter,
+                            onNextChapter = onNextChapter,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun buildChapterLayout(
+    state: ReaderUiState.Open,
+    settings: ReaderSettings,
+    paper: ReaderPaperColors,
+    density: androidx.compose.ui.unit.Density,
+    textMeasurer: androidx.compose.ui.text.TextMeasurer,
+    fontFamily: FontFamily,
+    bodyFontSizePx: Float,
+    paragraphSpacingPx: Float,
+    pageWidthPx: Float,
+    pageHeightPx: Float,
+): ChapterLayout {
+    val spec = LayoutSpec(
+        pageWidthPx = pageWidthPx,
+        pageHeightPx = pageHeightPx,
+        bodyFontSizePx = bodyFontSizePx,
+        lineHeightMultiplier = settings.lineSpacing.multiplier,
+        paragraphSpacingPx = paragraphSpacingPx,
+        firstLineIndent = settings.firstLineIndent,
+    )
+    val measured = HashMap<MeasureKey, MeasuredParagraph>()
+    fun measure(text: String, lineSpec: LineSpec, maxWidth: Float): MeasuredParagraph {
+        val cacheKey = MeasureKey(text, lineSpec)
+        measured[cacheKey]?.let { return it }
+        val style = TextStyle(
+            color = paper.text,
+            fontFamily = fontFamily,
+            fontWeight = if (lineSpec.bold) FontWeight.Bold else FontWeight.Normal,
+            fontStyle = if (lineSpec.italic) FontStyle.Italic else FontStyle.Normal,
+            textDecoration = if (lineSpec.underline) TextDecoration.Underline else null,
+            fontSize = with(density) { lineSpec.fontSizePx.toSp() },
+            lineHeight = with(density) { lineSpec.lineHeightPx.toSp() },
+            textAlign = lineSpec.align.toTextAlign(),
+            textIndent = TextIndent(firstLine = with(density) { lineSpec.firstLineIndentPx.toSp() }),
+        )
+        val result = textMeasurer.measure(
+            text = AnnotatedString(text),
+            style = style,
+            constraints = Constraints(maxWidth = maxWidth.toInt().coerceAtLeast(1)),
+        )
+        val lines = (0 until result.lineCount).mapNotNull { i ->
+            val start = result.getLineStart(i).coerceIn(0, text.length)
+            val end = result.getLineEnd(i).coerceIn(start, text.length)
+            if (end > start) MeasuredLine(start = start, end = end, lineIndex = i) else null
+        }
+        val paragraph = MeasuredParagraph(result, lines)
+        measured[cacheKey] = paragraph
+        return paragraph
+    }
+    val breaker = LineBreaker { text, lineSpec, maxWidthPx -> measure(text, lineSpec, maxWidthPx).lines }
+    val pages = Paginator(breaker).paginate(state.content.blocks, spec)
+    val paragraphLayouts = HashMap<Int, TextLayoutResult>()
+    state.content.blocks.forEach { block ->
+        if (block is ContentBlock.Text) {
+            val lineSpec = spec.lineSpec(block.style)
+            measured[MeasureKey(block.text, lineSpec)]?.let { paragraphLayouts[block.index] = it.layout }
+        }
+    }
+    return ChapterLayout(pages = pages, paragraphLayouts = paragraphLayouts)
+}
+
+@Composable
+private fun PagedReader(
+    state: ReaderUiState.Open,
+    pages: List<Page>,
+    paragraphLayouts: Map<Int, TextLayoutResult>,
+    paper: ReaderPaperColors,
+    pageWidthPx: Float,
+    onPageChanged: (Int, Int) -> Unit,
+    onPrevChapter: () -> Unit,
+    onNextChapter: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val initialPage = Paginator.pageForOffset(pages, state.currentCharOffset).coerceIn(0, pages.lastIndex)
+    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { pages.size })
+
+    LaunchedEffect(pagerState, pages) {
+        snapshotFlow { pagerState.currentPage }.collect { index ->
+            pages.getOrNull(index)?.let { page -> onPageChanged(page.startOffset, page.endOffset) }
         }
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 14.dp),
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(pagerState, pages.size, onPrevChapter, onNextChapter) {
+                detectTapGestures { offset ->
+                    val width = size.width.toFloat()
+                    when {
+                        offset.x < width * 0.3f -> {
+                            val index = pagerState.currentPage
+                            if (index > 0) {
+                                scope.launch { pagerState.animateScrollToPage(index - 1) }
+                            } else {
+                                onPrevChapter()
+                            }
+                        }
+                        offset.x > width * 0.7f -> {
+                            val index = pagerState.currentPage
+                            if (index < pages.lastIndex) {
+                                scope.launch { pagerState.animateScrollToPage(index + 1) }
+                            } else {
+                                onNextChapter()
+                            }
+                        }
+                    }
+                }
+            },
     ) {
-        items(state.paragraphs, key = { it.index }) { paragraph ->
-            Text(
-                text = paragraph.text,
-                color = palette.text,
-                fontSize = bodySize,
-                lineHeight = lineHeight,
-                textAlign = TextAlign.Justify,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 14.dp),
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize(),
+            beyondViewportPageCount = 1,
+            key = { it },
+        ) { pageIndex ->
+            ReaderPage(
+                page = pages[pageIndex],
+                state = state,
+                paragraphLayouts = paragraphLayouts,
+                paper = paper,
+                pageWidthPx = pageWidthPx,
             )
         }
+        Text(
+            text = "${pagerState.currentPage + 1} / ${pages.size}",
+            color = paper.muted,
+            fontSize = 11.sp,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun ReaderPage(
+    page: Page,
+    state: ReaderUiState.Open,
+    paragraphLayouts: Map<Int, TextLayoutResult>,
+    paper: ReaderPaperColors,
+    pageWidthPx: Float,
+) {
+    val density = LocalDensity.current
+    Column(modifier = Modifier.fillMaxSize()) {
+        page.elements.forEach { element ->
+            when (element) {
+                is PageElement.TextSegment -> {
+                    val layout = paragraphLayouts[element.blockIndex]
+                    val spacingDp = with(density) { element.spacingBeforePx.toDp() }
+                    val heightDp = with(density) { element.heightPx.toDp() }
+                    if (layout == null) {
+                        Spacer(modifier = Modifier.height(spacingDp + heightDp))
+                    } else {
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = spacingDp)
+                                .height(heightDp),
+                        ) {
+                            val firstLine = element.startLine.coerceIn(0, (layout.lineCount - 1).coerceAtLeast(0))
+                            val top = layout.getLineTop(firstLine)
+                            clipRect(left = 0f, top = 0f, right = size.width, bottom = size.height) {
+                                translate(top = -top) {
+                                    drawText(textLayoutResult = layout, topLeft = Offset.Zero)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                is PageElement.Image -> {
+                    val block = state.content.blocks.getOrNull(element.blockIndex) as? ContentBlock.Image
+                    val spacingDp = with(density) { element.spacingBeforePx.toDp() }
+                    val heightDp = with(density) { element.heightPx.toDp() }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = spacingDp)
+                            .height(heightDp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ReaderImage(
+                            block = block,
+                            resource = element.resource,
+                            bytes = state.resources[element.resource],
+                            heightPx = element.heightPx,
+                            pageWidthPx = pageWidthPx,
+                            mutedColor = paper.muted,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderImage(
+    block: ContentBlock.Image?,
+    resource: String,
+    bytes: ByteArray?,
+    heightPx: Float,
+    pageWidthPx: Float,
+    mutedColor: Color,
+) {
+    val density = LocalDensity.current
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, resource, bytes) {
+        value = if (bytes == null) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+            }
+        }
+    }
+    val ratio = block?.takeIf { it.width > 0 && it.height > 0 }
+        ?.let { it.height.toFloat() / it.width.toFloat() }
+        ?: 1.4f
+    val widthPx = (heightPx / ratio).coerceAtMost(pageWidthPx).coerceAtLeast(1f)
+    val imageBitmap = bitmap
+    if (imageBitmap != null) {
+        Image(
+            bitmap = imageBitmap,
+            contentDescription = block?.alt?.ifBlank { "插图" } ?: "插图",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .width(with(density) { widthPx.toDp() })
+                .height(with(density) { heightPx.toDp() })
+                .clip(RoundedCornerShape(4.dp)),
+        )
+    } else {
+        Text(text = "［图片无法显示］", color = mutedColor, fontSize = 12.sp)
     }
 }
 
@@ -354,7 +730,7 @@ private fun BookmarksDialog(
         text = {
             if (state.bookmarks.isEmpty()) {
                 Text(
-                    text = "还没有书签。阅读时点击右上角书签按钮，即可在当前段落添加书签。",
+                    text = "还没有书签。阅读时点击右上角书签按钮，即可在当前页添加书签。",
                     color = palette.muted,
                     fontSize = 13.sp,
                     lineHeight = 20.sp,

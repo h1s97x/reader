@@ -230,6 +230,38 @@ enum class ReaderIconKind(val vector: ImageVector) {
             }
         },
     ),
+    Tune(
+        build("Tune") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(3f, 5.5f)
+                lineTo(10f, 5.5f)
+                lineTo(10f, 4f)
+                lineTo(14f, 4f)
+                lineTo(14f, 5.5f)
+                lineTo(21f, 5.5f)
+                lineTo(21f, 8.5f)
+                lineTo(14f, 8.5f)
+                lineTo(14f, 10f)
+                lineTo(10f, 10f)
+                lineTo(10f, 8.5f)
+                lineTo(3f, 8.5f)
+                close()
+                moveTo(3f, 15.5f)
+                lineTo(8f, 15.5f)
+                lineTo(8f, 14f)
+                lineTo(12f, 14f)
+                lineTo(12f, 15.5f)
+                lineTo(21f, 15.5f)
+                lineTo(21f, 18.5f)
+                lineTo(12f, 18.5f)
+                lineTo(12f, 20f)
+                lineTo(8f, 20f)
+                lineTo(8f, 18.5f)
+                lineTo(3f, 18.5f)
+                close()
+            }
+        },
+    ),
     Book(
         build("Book") {
             path(fill = SolidColor(Color.Black)) {

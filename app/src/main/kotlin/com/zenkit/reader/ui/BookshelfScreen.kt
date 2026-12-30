@@ -5,15 +5,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,8 +23,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
@@ -53,13 +48,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zenkit.reader.domain.BookFormat
 import com.zenkit.reader.domain.ProgressCalculator
-import com.zenkit.reader.domain.ReaderFontSize
+import com.zenkit.reader.domain.ReaderSettings
 import com.zenkit.reader.domain.ShelfBook
 import com.zenkit.reader.domain.ShelfSort
-import com.zenkit.reader.domain.ThemeMode
 import com.zenkit.reader.ui.components.ReaderIcon
 import com.zenkit.reader.ui.components.ReaderIconKind
+import com.zenkit.reader.ui.components.ReaderSettingsContent
 import com.zenkit.reader.ui.theme.LocalReaderPalette
 import com.zenkit.reader.ui.theme.ReaderShapes
 
@@ -107,9 +103,7 @@ fun BookshelfScreen(
     onImport: () -> Unit,
     onOpenBook: (Long) -> Unit,
     onDeleteBook: (Long) -> Unit,
-    onSort: (ShelfSort) -> Unit,
-    onThemeMode: (ThemeMode) -> Unit,
-    onFontSize: (ReaderFontSize) -> Unit,
+    onSettingsChange: (ReaderSettings) -> Unit,
 ) {
     val palette = LocalReaderPalette.current
     var sortMenuOpen by remember { mutableStateOf(false) }
@@ -160,7 +154,7 @@ fun BookshelfScreen(
                                     },
                                     onClick = {
                                         sortMenuOpen = false
-                                        onSort(sort)
+                                        onSettingsChange(state.settings.copy(shelfSort = sort))
                                     },
                                 )
                             }
@@ -170,7 +164,7 @@ fun BookshelfScreen(
                         ReaderIcon(ReaderIconKind.Settings, contentDescription = "设置")
                     }
                     IconButton(onClick = onImport, enabled = !state.importing) {
-                        ReaderIcon(ReaderIconKind.Plus, contentDescription = "导入 TXT")
+                        ReaderIcon(ReaderIconKind.Plus, contentDescription = "导入书籍")
                     }
                 },
             )
@@ -263,12 +257,24 @@ fun BookshelfScreen(
     }
 
     if (showSettings) {
-        SettingsDialog(
-            state = state,
-            onThemeMode = onThemeMode,
-            onFontSize = onFontSize,
-            onSort = onSort,
-            onDismiss = { showSettings = false },
+        AlertDialog(
+            onDismissRequest = { showSettings = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.text,
+            textContentColor = palette.text,
+            title = { Text("阅读设置") },
+            text = {
+                ReaderSettingsContent(
+                    settings = state.settings,
+                    onSettingsChange = onSettingsChange,
+                    showShelfSort = true,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showSettings = false }) {
+                    Text("完成", color = palette.accent, fontWeight = FontWeight.SemiBold)
+                }
+            },
         )
     }
 }
@@ -307,7 +313,7 @@ private fun EmptyShelf(onImport: () -> Unit, importing: Boolean) {
         Text(text = "书架还是空的", color = palette.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "从本机选择 TXT 小说导入即可离线阅读，\n支持 UTF-8 / GBK / GB18030 等常见编码。",
+            text = "从本机选择 TXT 或 EPUB 小说导入即可离线阅读，\nTXT 支持 UTF-8 / GBK 等编码，EPUB 支持 2 / 3。",
             color = palette.muted,
             fontSize = 13.sp,
             textAlign = TextAlign.Center,
@@ -320,7 +326,7 @@ private fun EmptyShelf(onImport: () -> Unit, importing: Boolean) {
             shape = ReaderShapes.Pill,
             colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
         ) {
-            Text(if (importing) "正在导入…" else "导入 TXT", fontWeight = FontWeight.SemiBold)
+            Text(if (importing) "正在导入…" else "导入书籍", fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -402,8 +408,13 @@ private fun BookRow(book: ShelfBook, onClick: () -> Unit, onDelete: () -> Unit) 
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(3.dp))
+            val formatInfo = if (book.book.format == BookFormat.EPUB) {
+                listOfNotNull(book.book.encoding.takeIf { it.isNotBlank() }, "EPUB").joinToString(" ")
+            } else {
+                listOfNotNull(book.book.format.label, book.book.encoding.takeIf { it.isNotBlank() }).joinToString(" · ")
+            }
             Text(
-                text = metaLine(book.book.author, book.book.format.label, book.book.encoding),
+                text = metaLine(book.book.author, formatInfo),
                 color = palette.muted,
                 fontSize = 12.sp,
                 maxLines = 1,
@@ -434,92 +445,3 @@ private fun BookRow(book: ShelfBook, onClick: () -> Unit, onDelete: () -> Unit) 
 
 private fun metaLine(vararg parts: String?): String =
     parts.filterNot { it.isNullOrBlank() }.joinToString(" · ").ifEmpty { "未知作者" }
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SettingsDialog(
-    state: ShelfUiState,
-    onThemeMode: (ThemeMode) -> Unit,
-    onFontSize: (ReaderFontSize) -> Unit,
-    onSort: (ShelfSort) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val palette = LocalReaderPalette.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = palette.surface,
-        titleContentColor = palette.text,
-        textContentColor = palette.text,
-        title = { Text("阅读设置") },
-        text = {
-            Column(modifier = Modifier.heightIn(max = 460.dp)) {
-                SettingLabel("主题")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ThemeMode.entries.forEach { mode ->
-                        ChoiceChip(
-                            label = mode.label,
-                            selected = state.settings.themeMode == mode,
-                            onClick = { onThemeMode(mode) },
-                        )
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                SettingLabel("正文字号")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ReaderFontSize.entries.forEach { size ->
-                        ChoiceChip(
-                            label = size.label,
-                            selected = state.settings.fontSize == size,
-                            onClick = { onFontSize(size) },
-                        )
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                SettingLabel("书架排序")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ShelfSort.entries.forEach { sort ->
-                        ChoiceChip(
-                            label = sort.label,
-                            selected = state.settings.shelfSort == sort,
-                            onClick = { onSort(sort) },
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("完成", color = palette.accent, fontWeight = FontWeight.SemiBold)
-            }
-        },
-    )
-}
-
-@Composable
-private fun SettingLabel(text: String) {
-    val palette = LocalReaderPalette.current
-    Text(
-        text = text,
-        color = palette.muted,
-        fontSize = 12.sp,
-        modifier = Modifier.padding(bottom = 6.dp),
-    )
-}
-
-@Composable
-private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val palette = LocalReaderPalette.current
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = { Text(label, fontSize = 13.sp) },
-        shape = ReaderShapes.Pill,
-        colors = FilterChipDefaults.filterChipColors(
-            containerColor = palette.surfaceAlt,
-            labelColor = palette.text,
-            selectedContainerColor = palette.accentSoft,
-            selectedLabelColor = palette.onAccentSoft,
-        ),
-        border = null,
-    )
-}

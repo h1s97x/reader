@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zenkit.common.designsystem.ZenKitColors
 import com.zenkit.common.designsystem.ZenKitTheme
+import com.zenkit.reader.domain.ReaderBackground
 
 data class ReaderPalette(
     val isDark: Boolean,
@@ -73,6 +74,37 @@ fun darkReaderPalette(): ReaderPalette = ReaderPalette(
 )
 
 val LocalReaderPalette = staticCompositionLocalOf { lightReaderPalette() }
+
+/** 阅读页纸质配色：背景 / 正文 / 次要文字，随深色模式与背景主题变化。 */
+data class ReaderPaperColors(
+    val background: Color,
+    val text: Color,
+    val muted: Color,
+)
+
+fun readerPaperColors(background: ReaderBackground, isDark: Boolean): ReaderPaperColors =
+    when (background) {
+        ReaderBackground.PAPER -> if (isDark) {
+            ReaderPaperColors(Color(0xFF17171A), Color(0xFFEDEDF0), Color(0xFF9A9AA0))
+        } else {
+            ReaderPaperColors(Color(0xFFF6F4EF), Color(0xFF1A1A1C), Color(0xFF86868B))
+        }
+        ReaderBackground.WARM -> if (isDark) {
+            ReaderPaperColors(Color(0xFF2A241B), Color(0xFFE9DFCD), Color(0xFFAA9C85))
+        } else {
+            ReaderPaperColors(Color(0xFFF4EAD6), Color(0xFF3B3226), Color(0xFF8B7C66))
+        }
+        ReaderBackground.GREEN -> if (isDark) {
+            ReaderPaperColors(Color(0xFF1C2A20), Color(0xFFD8E6D8), Color(0xFF93A795))
+        } else {
+            ReaderPaperColors(Color(0xFFDDEBDD), Color(0xFF243326), Color(0xFF687D69))
+        }
+        ReaderBackground.GRAY -> if (isDark) {
+            ReaderPaperColors(Color(0xFF202024), Color(0xFFE3E3E8), Color(0xFF98989F))
+        } else {
+            ReaderPaperColors(Color(0xFFE9E9EC), Color(0xFF26262A), Color(0xFF75757C))
+        }
+    }
 
 object ReaderShapes {
     val Pill = RoundedCornerShape(50)

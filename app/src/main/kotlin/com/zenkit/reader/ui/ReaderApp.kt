@@ -12,8 +12,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zenkit.reader.data.ContentUriSource
 
-/** 导入时可选择的 MIME：TXT 在多数文件管理器里是 text/plain，少数会标成 application/octet-stream。 */
-private val TXT_MIME_TYPES = arrayOf("text/*", "application/octet-stream")
+/** 导入时可选择的 MIME：TXT 通常是 text/plain，少数文件管理器标成 octet-stream；EPUB 为 application/epub+zip。 */
+private val IMPORT_MIME_TYPES = arrayOf("text/*", "application/epub+zip", "application/octet-stream")
 
 @Composable
 fun ReaderApp(viewModel: ReaderViewModel) {
@@ -30,7 +30,7 @@ fun ReaderApp(viewModel: ReaderViewModel) {
         }
     }
     val onImport: () -> Unit = {
-        runCatching { filePicker.launch(TXT_MIME_TYPES) }
+        runCatching { filePicker.launch(IMPORT_MIME_TYPES) }
     }
 
     LaunchedEffect(viewModel) {
@@ -46,9 +46,7 @@ fun ReaderApp(viewModel: ReaderViewModel) {
             onImport = onImport,
             onOpenBook = viewModel::openBook,
             onDeleteBook = viewModel::deleteBook,
-            onSort = viewModel::setShelfSort,
-            onThemeMode = viewModel::setThemeMode,
-            onFontSize = viewModel::setFontSize,
+            onSettingsChange = viewModel::updateSettings,
         )
 
         ReaderUiState.Loading -> ReaderLoadingScreen()
@@ -65,16 +63,17 @@ fun ReaderApp(viewModel: ReaderViewModel) {
             BackHandler { viewModel.closeBook() }
             ReaderScreen(
                 state = reader,
-                fontSize = shelfState.settings.fontSize,
+                settings = shelfState.settings,
                 snackbarHostState = snackbarHostState,
                 onBack = viewModel::closeBook,
                 onPrevChapter = viewModel::prevChapter,
                 onNextChapter = viewModel::nextChapter,
-                onVisibleParagraphChanged = viewModel::onVisibleParagraphChanged,
+                onPageChanged = viewModel::onPageChanged,
                 onToggleBookmark = viewModel::toggleBookmark,
                 onRemoveBookmark = viewModel::removeBookmark,
                 onJumpToBookmark = viewModel::jumpToBookmark,
                 onJumpToChapter = viewModel::jumpToChapter,
+                onSettingsChange = viewModel::updateSettings,
             )
         }
     }
