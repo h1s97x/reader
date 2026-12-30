@@ -14,7 +14,7 @@ open class BookFileStore(private val rootDir: File) {
     private fun dir(): File = rootDir.apply { mkdirs() }
 
     /** 分配一个新的正文文件名（仅文件名，不含目录）。 */
-    fun allocateName(): String = "${UUID.randomUUID()}.txt"
+    fun allocateName(extension: String = "txt"): String = "${UUID.randomUUID()}.$extension"
 
     fun file(name: String): File = File(dir(), File(name).name)
 

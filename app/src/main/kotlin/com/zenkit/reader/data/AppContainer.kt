@@ -20,9 +20,14 @@ class AppContainer(context: Context) {
         )
     }
 
-    val importer: TxtBookImporter by lazy {
-        TxtBookImporter(repository = repository, fileStore = fileStore)
+    val importer: BookImporter by lazy {
+        BookImporter(
+            txtImporter = TxtBookImporter(repository = repository, fileStore = fileStore),
+            epubImporter = EpubBookImporter(repository = repository, fileStore = fileStore),
+        )
     }
+
+    val contentLoader: ChapterContentLoader by lazy { ChapterContentLoader(fileStore = fileStore) }
 
     val settingsStore: SettingsStore by lazy { SettingsStore(appContext.readerSettingsDataStore) }
 }

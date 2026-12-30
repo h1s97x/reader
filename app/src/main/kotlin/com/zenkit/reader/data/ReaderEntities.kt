@@ -1,5 +1,6 @@
 package com.zenkit.reader.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -33,6 +34,9 @@ data class ChapterEntity(
     val startOffset: Long,
     val endOffset: Long,
     val charCount: Int,
+    /** EPUB 章节在压缩包内的条目路径；TXT 为空字符串。 */
+    @ColumnInfo(defaultValue = "")
+    val source: String = "",
 )
 
 @Entity(tableName = "reading_progress")
@@ -89,6 +93,7 @@ fun ChapterEntity.toDomain(): Chapter = Chapter(
     startOffset = startOffset,
     endOffset = endOffset,
     charCount = charCount,
+    source = source,
 )
 
 fun Chapter.toEntity(bookId: Long): ChapterEntity = ChapterEntity(
@@ -98,6 +103,7 @@ fun Chapter.toEntity(bookId: Long): ChapterEntity = ChapterEntity(
     startOffset = startOffset,
     endOffset = endOffset,
     charCount = charCount,
+    source = source,
 )
 
 fun ReadingProgressEntity.toDomain(): ReadingProgress = ReadingProgress(

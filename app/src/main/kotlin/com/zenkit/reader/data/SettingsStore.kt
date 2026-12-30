@@ -3,11 +3,17 @@ package com.zenkit.reader.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.zenkit.reader.domain.ReaderBackground
+import com.zenkit.reader.domain.ReaderFontFamily
 import com.zenkit.reader.domain.ReaderFontSize
+import com.zenkit.reader.domain.ReaderLineSpacing
+import com.zenkit.reader.domain.ReaderMargin
+import com.zenkit.reader.domain.ReaderParagraphSpacing
 import com.zenkit.reader.domain.ReaderSettings
 import com.zenkit.reader.domain.ShelfSort
 import com.zenkit.reader.domain.ThemeMode
@@ -18,7 +24,7 @@ import java.io.IOException
 
 val Context.readerSettingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "reader_settings")
 
-/** 阅读设置（DataStore Preferences）：主题、正文字号、书架排序。选择后立即生效并持久化。 */
+/** 阅读与书架设置（DataStore Preferences）：主题、排版、背景、书架排序，修改后立即生效并持久化。 */
 class SettingsStore(
     private val dataStore: DataStore<Preferences>,
 ) {
@@ -40,9 +46,30 @@ class SettingsStore(
         dataStore.edit { it[KEY_SHELF_SORT] = sort.name }
     }
 
+    /** 一次性保存全部设置（排版面板修改时调用）。 */
+    suspend fun save(settings: ReaderSettings) {
+        dataStore.edit { prefs ->
+            prefs[KEY_THEME_MODE] = settings.themeMode.name
+            prefs[KEY_FONT_SIZE] = settings.fontSize.name
+            prefs[KEY_LINE_SPACING] = settings.lineSpacing.name
+            prefs[KEY_PARAGRAPH_SPACING] = settings.paragraphSpacing.name
+            prefs[KEY_FONT_FAMILY] = settings.fontFamily.name
+            prefs[KEY_BACKGROUND] = settings.background.name
+            prefs[KEY_FIRST_LINE_INDENT] = settings.firstLineIndent
+            prefs[KEY_MARGIN] = settings.margin.name
+            prefs[KEY_SHELF_SORT] = settings.shelfSort.name
+        }
+    }
+
     private fun read(prefs: Preferences): ReaderSettings = ReaderSettings(
         themeMode = enumOrDefault(prefs[KEY_THEME_MODE], ThemeMode.SYSTEM),
         fontSize = enumOrDefault(prefs[KEY_FONT_SIZE], ReaderFontSize.STANDARD),
+        lineSpacing = enumOrDefault(prefs[KEY_LINE_SPACING], ReaderLineSpacing.STANDARD),
+        paragraphSpacing = enumOrDefault(prefs[KEY_PARAGRAPH_SPACING], ReaderParagraphSpacing.MEDIUM),
+        fontFamily = enumOrDefault(prefs[KEY_FONT_FAMILY], ReaderFontFamily.DEFAULT),
+        background = enumOrDefault(prefs[KEY_BACKGROUND], ReaderBackground.PAPER),
+        firstLineIndent = prefs[KEY_FIRST_LINE_INDENT] ?: true,
+        margin = enumOrDefault(prefs[KEY_MARGIN], ReaderMargin.STANDARD),
         shelfSort = enumOrDefault(prefs[KEY_SHELF_SORT], ShelfSort.RECENT_READ),
     )
 
@@ -52,6 +79,12 @@ class SettingsStore(
     private companion object {
         val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         val KEY_FONT_SIZE = stringPreferencesKey("font_size")
+        val KEY_LINE_SPACING = stringPreferencesKey("line_spacing")
+        val KEY_PARAGRAPH_SPACING = stringPreferencesKey("paragraph_spacing")
+        val KEY_FONT_FAMILY = stringPreferencesKey("font_family")
+        val KEY_BACKGROUND = stringPreferencesKey("background")
+        val KEY_FIRST_LINE_INDENT = booleanPreferencesKey("first_line_indent")
+        val KEY_MARGIN = stringPreferencesKey("margin")
         val KEY_SHELF_SORT = stringPreferencesKey("shelf_sort")
     }
 }

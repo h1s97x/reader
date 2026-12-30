@@ -23,7 +23,7 @@ class MainActivity : ComponentActivity() {
             repository = container.repository,
             settingsStore = container.settingsStore,
             importer = container.importer,
-            fileStore = container.fileStore,
+            contentLoader = container.contentLoader,
         )
     }
 
