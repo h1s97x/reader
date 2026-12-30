@@ -1,0 +1,133 @@
+package com.zenkit.reader.data
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+
+/** 内存版 DAO，用于在纯 JVM 单测中验证 RoomBookRepository 的组合逻辑（不依赖 Android / Room 运行时）。 */
+internal class FakeBookDao : BookDao {
+    private val state = MutableStateFlow<List<BookEntity>>(emptyList())
+    private var nextId = 1L
+
+    override fun observeBooks(): Flow<List<BookEntity>> = state
+
+    override suspend fun getBook(bookId: Long): BookEntity? = state.value.firstOrNull { it.id == bookId }
+
+    override suspend fun insert(book: BookEntity): Long {
+        val id = if (book.id == 0L) nextId++ else book.id
+        state.value = state.value.filterNot { it.id == id } + book.copy(id = id)
+        return id
+    }
+
+    override suspend fun updateLastReadAt(bookId: Long, lastReadAt: Long) {
+        state.value = state.value.map { if (it.id == bookId) it.copy(lastReadAt = lastReadAt) else it }
+    }
+
+    override suspend fun delete(bookId: Long) {
+        state.value = state.value.filterNot { it.id == bookId }
+    }
+}
+
+internal class FakeChapterDao : ChapterDao {
+    private val state = MutableStateFlow<List<ChapterEntity>>(emptyList())
+
+    override suspend fun getChapters(bookId: Long): List<ChapterEntity> =
+        state.value.filter { it.bookId == bookId }.sortedBy { it.chapterIndex }
+
+    override suspend fun getChapter(bookId: Long, chapterIndex: Int): ChapterEntity? =
+        state.value.firstOrNull { it.bookId == bookId && it.chapterIndex == chapterIndex }
+
+    override suspend fun insertAll(chapters: List<ChapterEntity>) {
+        val keys = chapters.map { it.bookId to it.chapterIndex }.toSet()
+        state.value = state.value.filterNot { (it.bookId to it.chapterIndex) in keys } + chapters
+    }
+
+    override suspend fun deleteForBook(bookId: Long) {
+        state.value = state.value.filterNot { it.bookId == bookId }
+    }
+}
+
+internal class FakeProgressDao : ProgressDao {
+    private val state = MutableStateFlow<List<ReadingProgressEntity>>(emptyList())
+
+    override fun observeAll(): Flow<List<ReadingProgressEntity>> = state
+
+    override fun observeProgress(bookId: Long): Flow<ReadingProgressEntity?> =
+        state.map { list -> list.firstOrNull { it.bookId == bookId } }
+
+    override suspend fun getProgress(bookId: Long): ReadingProgressEntity? =
+        state.value.firstOrNull { it.bookId == bookId }
+
+    override suspend fun upsert(progress: ReadingProgressEntity) {
+        state.value = state.value.filterNot { it.bookId == progress.bookId } + progress
+    }
+
+    override suspend fun deleteForBook(bookId: Long) {
+        state.value = state.value.filterNot { it.bookId == bookId }
+    }
+}
+
+internal class FakeBookmarkDao : BookmarkDao {
+    private val state = MutableStateFlow<List<BookmarkEntity>>(emptyList())
+    private var nextId = 1L
+
+    override fun observeBookmarks(bookId: Long): Flow<List<BookmarkEntity>> =
+        state.map { list ->
+            list.filter { it.bookId == bookId }
+                .sortedWith(compareBy({ it.chapterIndex }, { it.charOffset }, { it.id }))
+        }
+
+    override suspend fun insert(bookmark: BookmarkEntity): Long {
+        val id = nextId++
+        state.value = state.value + bookmark.copy(id = id)
+        return id
+    }
+
+    override suspend fun delete(bookmarkId: Long) {
+        state.value = state.value.filterNot { it.id == bookmarkId }
+    }
+
+    override suspend fun deleteForBook(bookId: Long) {
+        state.value = state.value.filterNot { it.bookId == bookId }
+    }
+}
+
+internal fun fakeTransaction(): suspend (suspend () -> Unit) -> Unit = { block -> block() }
+
+internal fun fakeRepository(
+    fileStore: BookFileStore,
+    bookDao: FakeBookDao = FakeBookDao(),
+    chapterDao: FakeChapterDao = FakeChapterDao(),
+    progressDao: FakeProgressDao = FakeProgressDao(),
+    bookmarkDao: FakeBookmarkDao = FakeBookmarkDao(),
+): RoomBookRepository = RoomBookRepository(
+    bookDao = bookDao,
+    chapterDao = chapterDao,
+    progressDao = progressDao,
+    bookmarkDao = bookmarkDao,
+    fileStore = fileStore,
+    transaction = fakeTransaction(),
+)
+
+internal fun sampleBook(
+    title: String = "测试书",
+    filePath: String = "test.txt",
+    importedAt: Long = 1_000L,
+): com.zenkit.reader.domain.Book = com.zenkit.reader.domain.Book(
+    id = 0L,
+    title = title,
+    author = "作者",
+    format = com.zenkit.reader.domain.BookFormat.TXT,
+    fileName = "$title.txt",
+    filePath = filePath,
+    encoding = "UTF-8",
+    charCount = 300L,
+    chapterCount = 2,
+    importedAt = importedAt,
+    lastReadAt = null,
+)
+
+internal fun sampleChapters(): List<com.zenkit.reader.domain.Chapter> = listOf(
+    com.zenkit.reader.domain.Chapter(index = 0, title = "第一章", startOffset = 0L, endOffset = 60L, charCount = 100),
+    com.zenkit.reader.domain.Chapter(index = 1, title = "第二章", startOffset = 60L, endOffset = 160L, charCount = 200),
+)
