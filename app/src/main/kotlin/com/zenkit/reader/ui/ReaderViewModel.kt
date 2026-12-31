@@ -48,6 +48,12 @@ import com.zenkit.reader.domain.online.SourceException
 import com.zenkit.reader.domain.search.BookSearchOutcome
 import com.zenkit.reader.domain.search.BookSearchResult
 import com.zenkit.reader.domain.search.BookSearcher
+import com.zenkit.reader.domain.tts.TtsController
+import com.zenkit.reader.domain.tts.TtsEngine
+import com.zenkit.reader.domain.tts.TtsPauseReason
+import com.zenkit.reader.domain.tts.TtsPlaybackStatus
+import com.zenkit.reader.domain.tts.TtsTextSegmenter
+import com.zenkit.reader.domain.tts.TtsUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -145,6 +151,10 @@ sealed interface ReaderUiState {
         val currentExcerpt: String,
         val targetCharOffset: Int,
         val contentKey: Long,
+        /** 听书正在朗读的章节内字符偏移；未使用听书时为 null。 */
+        val ttsOffset: Int? = null,
+        /** 每次听书进度更新时递增，阅读页据此翻到对应页。 */
+        val ttsJumpKey: Long = 0,
     ) : ReaderUiState {
         val chapter: Chapter? get() = chapters.getOrNull(chapterIndex)
         val chapterTitle: String get() = chapter?.title ?: "正文"
@@ -189,6 +199,7 @@ class ReaderViewModel(
     private val fontImporter: FontImporter,
     private val sourceRepository: SourceRepository,
     private val onlineLibrary: OnlineLibraryService,
+    private val ttsEngineFactory: () -> TtsEngine,
     private val savedStateHandle: SavedStateHandle,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
@@ -208,6 +219,15 @@ class ReaderViewModel(
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private val ttsController = TtsController(
+        engineFactory = ttsEngineFactory,
+        onSegmentStarted = { segment, _ -> applyTtsOffset(segment.startOffset) },
+        onSpokenOffset = { offset -> applyTtsOffset(offset) },
+        onChapterCompleted = { onTtsChapterCompleted() },
+        onNotice = { message -> emitMessage(message) },
+    )
+    val ttsState: StateFlow<TtsUiState> = ttsController.state
 
     private val shelfQuery = MutableStateFlow("")
     private val selectedGroupId = MutableStateFlow<Long?>(null)
@@ -273,9 +293,25 @@ class ReaderViewModel(
     private var lastFailedLoad: FailedLoad? = null
     private var contentKey = 0L
 
+    /** 听书当前会话对应的章节下标；-1 表示没有进行中的听书会话。 */
+    private var ttsChapterIndex = -1
+
+    /** 听书读完当前章后正在等待加载的下一章（bookId to chapterIndex）。 */
+    private var pendingTtsChapter: Pair<Long, Int>? = null
+
     init {
         savedStateHandle.get<Long>(KEY_OPEN_BOOK_ID)?.let { openBook(it) }
         viewModelScope.launch { runCatching { sourceRepository.ensureDemoSource() } }
+        viewModelScope.launch {
+            settingsStore.settings.collect { settings ->
+                ttsController.configure(settings.ttsSpeed, settings.ttsVoice)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        ttsController.shutdown()
+        super.onCleared()
     }
 
     // ---- 书架 ----
@@ -591,11 +627,137 @@ class ReaderViewModel(
         }
     }
 
+    // ---- 听书（TTS） ----
+
+    /** 预检系统语音引擎是否可用并获取音色列表（打开听书面板或设置页时调用）。 */
+    fun prepareTts() {
+        ttsController.ensureEngine()
+    }
+
+    /** 重新检测 / 初始化系统语音引擎；若此前是因引擎缺失导致播放失败，恢复后自动继续朗读。 */
+    fun retryTts() {
+        ttsController.retryEngine()
+    }
+
+    /** 播放 / 暂停 / 继续当前章节朗读；无会话（首次或已停止）时从当前阅读位置开始。 */
+    fun toggleTts() {
+        val state = _readerState.value as? ReaderUiState.Open ?: return
+        when (ttsController.state.value.status) {
+            TtsPlaybackStatus.Speaking -> ttsController.pause(TtsPauseReason.USER)
+            TtsPlaybackStatus.Paused -> {
+                if (ttsChapterIndex != state.chapterIndex) startTts(state) else ttsController.play()
+            }
+
+            TtsPlaybackStatus.Preparing -> Unit
+            TtsPlaybackStatus.Idle, TtsPlaybackStatus.Unavailable -> startTts(state)
+        }
+    }
+
+    fun stopTts() {
+        stopTtsInternal()
+    }
+
+    fun ttsPrevSegment() {
+        ttsController.prevSegment()
+    }
+
+    fun ttsNextSegment() {
+        ttsController.nextSegment()
+    }
+
+    /** 生命周期 onStop 时调用：朗读或准备中自动暂停，并立即保存阅读进度。 */
+    fun onAppStopped() {
+        when (ttsController.state.value.status) {
+            TtsPlaybackStatus.Speaking -> ttsController.pause(TtsPauseReason.BACKGROUND)
+            TtsPlaybackStatus.Preparing -> {
+                if (pendingTtsChapter != null) {
+                    // 正在为自动接下一章加载内容：直接结束听书，回到前台后需重新开始。
+                    stopTtsInternal()
+                } else {
+                    ttsController.pause(TtsPauseReason.BACKGROUND)
+                }
+            }
+
+            else -> Unit
+        }
+        saveNow()
+    }
+
+    private fun startTts(state: ReaderUiState.Open) {
+        val segments = TtsTextSegmenter.segment(state.content.blocks)
+        if (segments.isEmpty()) {
+            emitMessage("当前章节没有可朗读的正文")
+            return
+        }
+        val startIndex = TtsTextSegmenter.segmentIndexForOffset(segments, state.currentCharOffset)
+        pendingTtsChapter = null
+        ttsChapterIndex = state.chapterIndex
+        ttsController.openSession(state.chapterTitle, segments, startIndex, autoPlay = true)
+    }
+
+    private fun stopTtsInternal() {
+        pendingTtsChapter = null
+        ttsChapterIndex = -1
+        ttsController.stop()
+    }
+
+    /** 朗读位置变化时同步阅读进度：更新当前字符偏移、摘录并防抖保存；阅读页据 ttsJumpKey 翻到对应页。 */
+    private fun applyTtsOffset(offset: Int) {
+        val state = _readerState.value as? ReaderUiState.Open ?: return
+        if (state.chapterIndex != ttsChapterIndex) return
+        val blocks = state.content.blocks
+        val target = ContentOutline.clampOffset(blocks, offset)
+        if (target == state.ttsOffset) return
+        val excerpt = ContentOutline.excerptAt(blocks, target)
+        _readerState.update { current ->
+            if (current is ReaderUiState.Open && current.book.id == state.book.id &&
+                current.chapterIndex == state.chapterIndex && current.contentKey == state.contentKey
+            ) {
+                current.copy(
+                    currentCharOffset = target,
+                    currentExcerpt = excerpt,
+                    ttsOffset = target,
+                    ttsJumpKey = current.ttsJumpKey + 1,
+                )
+            } else {
+                current
+            }
+        }
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch {
+            delay(SAVE_DEBOUNCE_MS)
+            persistCurrent()
+        }
+    }
+
+    /** 当前章节读完后自动加载下一章继续朗读；已是最后一章则结束听书并提示。 */
+    private fun onTtsChapterCompleted() {
+        val state = _readerState.value as? ReaderUiState.Open
+        if (state == null) {
+            stopTtsInternal()
+            return
+        }
+        val nextIndex = state.chapterIndex + 1
+        if (nextIndex !in state.chapters.indices) {
+            stopTtsInternal()
+            emitMessage("已读完最后一章，听书结束")
+            return
+        }
+        pendingTtsChapter = state.book.id to nextIndex
+        loadChapter(state.book, state.chapters, nextIndex, 0, fromTts = true)
+    }
+
+    private fun handleTtsChapterLoadFailure() {
+        stopTtsInternal()
+        emitMessage("下一章加载失败，听书已停止")
+    }
+
     // ---- 阅读页 ----
 
     fun openBook(bookId: Long) {
         val current = _readerState.value
         if (current is ReaderUiState.Open && current.book.id == bookId) return
+        stopTtsInternal()
         savedStateHandle[KEY_OPEN_BOOK_ID] = bookId
         bookmarksJob?.cancel()
         bookmarksJob = null
@@ -636,6 +798,7 @@ class ReaderViewModel(
 
     fun closeBook() {
         val state = _readerState.value as? ReaderUiState.Open
+        stopTtsInternal()
         saveJob?.cancel()
         saveJob = null
         if (state != null) {
@@ -880,7 +1043,14 @@ class ReaderViewModel(
         loadChapter(state.book, state.chapters, index, 0)
     }
 
-    private fun loadChapter(book: Book, chapters: List<Chapter>, chapterIndex: Int, charOffset: Int) {
+    private fun loadChapter(
+        book: Book,
+        chapters: List<Chapter>,
+        chapterIndex: Int,
+        charOffset: Int,
+        fromTts: Boolean = false,
+    ) {
+        if (!fromTts) stopTtsInternal()
         saveJob?.cancel()
         saveJob = null
         val online = book.format == BookFormat.ONLINE
@@ -890,6 +1060,7 @@ class ReaderViewModel(
         viewModelScope.launch {
             val chapter = chapters.getOrNull(chapterIndex)
             if (chapter == null) {
+                if (fromTts) handleTtsChapterLoadFailure()
                 _readerState.value = ReaderUiState.Failed(book.id, "章节不存在")
                 return@launch
             }
@@ -902,6 +1073,7 @@ class ReaderViewModel(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    if (fromTts) handleTtsChapterLoadFailure()
                     lastFailedLoad = FailedLoad(book, chapters, chapterIndex, charOffset)
                     _readerState.value = ReaderUiState.Failed(
                         bookId = book.id,
@@ -910,16 +1082,17 @@ class ReaderViewModel(
                     )
                     return@launch
                 }
-                showLoadedChapter(book, chapters, chapterIndex, charOffset, loaded)
+                showLoadedChapter(book, chapters, chapterIndex, charOffset, loaded, fromTts = fromTts)
                 return@launch
             }
             val loaded = runCatching {
                 withContext(Dispatchers.IO) { contentLoader.load(book, chapter) }
             }.getOrElse { error ->
+                if (fromTts) handleTtsChapterLoadFailure()
                 _readerState.value = ReaderUiState.Failed(book.id, "无法读取正文：${error.message ?: "文件缺失"}")
                 return@launch
             }
-            showLoadedChapter(book, chapters, chapterIndex, charOffset, loaded)
+            showLoadedChapter(book, chapters, chapterIndex, charOffset, loaded, fromTts = fromTts)
         }
     }
 
@@ -929,6 +1102,7 @@ class ReaderViewModel(
         chapterIndex: Int,
         charOffset: Int,
         loaded: LoadedChapter,
+        fromTts: Boolean = false,
     ) {
         val content = loaded.content
         val target = if (charOffset > 0) ContentOutline.clampOffset(content.blocks, charOffset) else 0
@@ -950,6 +1124,19 @@ class ReaderViewModel(
             contentKey = contentKey,
         )
         persistCurrent()
+        if (fromTts && pendingTtsChapter == (book.id to chapterIndex)) {
+            pendingTtsChapter = null
+            val title = chapters.getOrNull(chapterIndex)?.title ?: "正文"
+            val segments = TtsTextSegmenter.segment(content.blocks)
+            if (segments.isEmpty()) {
+                ttsChapterIndex = -1
+                ttsController.stop()
+                emitMessage("下一章没有可朗读的正文，听书已停止")
+            } else {
+                ttsChapterIndex = chapterIndex
+                ttsController.continueNextChapter(title, segments)
+            }
+        }
     }
 
     private suspend fun persistCurrent() {
@@ -990,6 +1177,7 @@ class ReaderViewModel(
             fontImporter: FontImporter,
             sourceRepository: SourceRepository,
             onlineLibrary: OnlineLibraryService,
+            ttsEngineFactory: () -> TtsEngine,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ReaderViewModel(
@@ -1002,6 +1190,7 @@ class ReaderViewModel(
                     fontImporter = fontImporter,
                     sourceRepository = sourceRepository,
                     onlineLibrary = onlineLibrary,
+                    ttsEngineFactory = ttsEngineFactory,
                     savedStateHandle = createSavedStateHandle(),
                 )
             }

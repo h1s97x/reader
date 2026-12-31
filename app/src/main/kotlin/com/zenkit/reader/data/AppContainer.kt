@@ -3,8 +3,10 @@ package com.zenkit.reader.data
 import android.content.Context
 import androidx.room.withTransaction
 import com.zenkit.reader.data.network.UrlConnectionHttpFetcher
+import com.zenkit.reader.data.tts.AndroidTtsEngine
 import com.zenkit.reader.domain.online.HttpFetcher
 import com.zenkit.reader.domain.online.SourceEngine
+import com.zenkit.reader.domain.tts.TtsEngine
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -52,6 +54,9 @@ class AppContainer(context: Context) {
     val contentLoader: ChapterContentLoader by lazy { ChapterContentLoader(fileStore = fileStore) }
 
     val settingsStore: SettingsStore by lazy { SettingsStore(appContext.readerSettingsDataStore) }
+
+    /** 每次调用创建一个新的系统 TextToSpeech 引擎实例（听书重试时由控制器重建）。 */
+    val ttsEngineFactory: () -> TtsEngine = { AndroidTtsEngine(appContext) }
 
     private val httpFetcher: HttpFetcher by lazy { UrlConnectionHttpFetcher() }
 

@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
             fontImporter = container.fontImporter,
             sourceRepository = container.sourceRepository,
             onlineLibrary = container.onlineLibrary,
+            ttsEngineFactory = container.ttsEngineFactory,
         )
     }
 
@@ -58,6 +59,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        viewModel.saveNow()
+        // 切到后台或来电遮挡时暂停听书并保存阅读进度。
+        viewModel.onAppStopped()
     }
 }
