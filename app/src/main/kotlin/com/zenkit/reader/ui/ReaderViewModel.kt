@@ -16,8 +16,14 @@ import com.zenkit.reader.data.FontRepository
 import com.zenkit.reader.data.GroupCreateOutcome
 import com.zenkit.reader.data.GroupRepository
 import com.zenkit.reader.data.ImportOutcome
+import com.zenkit.reader.data.LoadedChapter
+import com.zenkit.reader.data.OnlineAddOutcome
+import com.zenkit.reader.data.OnlineLibraryService
 import com.zenkit.reader.data.SettingsStore
+import com.zenkit.reader.data.SourceRepository
+import com.zenkit.reader.data.SourceSaveOutcome
 import com.zenkit.reader.domain.Book
+import com.zenkit.reader.domain.BookFormat
 import com.zenkit.reader.domain.BookGroup
 import com.zenkit.reader.domain.Bookmark
 import com.zenkit.reader.domain.BookmarkNotes
@@ -34,6 +40,11 @@ import com.zenkit.reader.domain.ShelfSorter
 import com.zenkit.reader.domain.ThemeMode
 import com.zenkit.reader.domain.content.ChapterContent
 import com.zenkit.reader.domain.content.ContentOutline
+import com.zenkit.reader.domain.online.BookSource
+import com.zenkit.reader.domain.online.CacheResult
+import com.zenkit.reader.domain.online.OnlineSearchItem
+import com.zenkit.reader.domain.online.OnlineSourceError
+import com.zenkit.reader.domain.online.SourceException
 import com.zenkit.reader.domain.search.BookSearchOutcome
 import com.zenkit.reader.domain.search.BookSearchResult
 import com.zenkit.reader.domain.search.BookSearcher
@@ -84,12 +95,38 @@ data class BookSearchUiState(
     val error: String? = null,
 )
 
+data class OnlineSearchUiState(
+    val visible: Boolean = false,
+    val query: String = "",
+    val searching: Boolean = false,
+    val results: List<OnlineSearchItem> = emptyList(),
+    val errors: List<OnlineSourceError> = emptyList(),
+    /** 当前查询已完成过一次搜索（用于区分「还没搜」与「无结果」）。 */
+    val completed: Boolean = false,
+    val error: String? = null,
+    val addingUrl: String? = null,
+    val addedUrls: Set<String> = emptySet(),
+)
+
+data class CacheUiState(
+    val bookId: Long? = null,
+    val running: Boolean = false,
+    val finished: Boolean = false,
+    val cached: Int = 0,
+    val total: Int = 0,
+    val failures: List<String> = emptyList(),
+)
+
 sealed interface ReaderUiState {
     data object Closed : ReaderUiState
 
-    data object Loading : ReaderUiState
+    data class Loading(val message: String = "正在打开…") : ReaderUiState
 
-    data class Failed(val bookId: Long, val message: String) : ReaderUiState
+    data class Failed(
+        val bookId: Long,
+        val message: String,
+        val canRetry: Boolean = false,
+    ) : ReaderUiState
 
     data class Open(
         val book: Book,
@@ -125,6 +162,13 @@ private data class ShelfBase(
     val memberships: Map<Long, Set<Long>>,
 )
 
+private data class FailedLoad(
+    val book: Book,
+    val chapters: List<Chapter>,
+    val chapterIndex: Int,
+    val charOffset: Int,
+)
+
 /**
  * 单 ViewModel 承载书架与阅读页：书架数据来自 Repository 的 Flow 组合，阅读页按章懒加载内容
  * （TXT 字节区间 / EPUB 压缩包条目），翻页位置变化防抖保存进度，退出或切章立即落库。
@@ -138,6 +182,8 @@ class ReaderViewModel(
     private val groupRepository: GroupRepository,
     private val fontRepository: FontRepository,
     private val fontImporter: FontImporter,
+    private val sourceRepository: SourceRepository,
+    private val onlineLibrary: OnlineLibraryService,
     private val savedStateHandle: SavedStateHandle,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
@@ -145,6 +191,15 @@ class ReaderViewModel(
     private val importing = MutableStateFlow(false)
     private val _readerState = MutableStateFlow<ReaderUiState>(ReaderUiState.Closed)
     val readerState: StateFlow<ReaderUiState> = _readerState.asStateFlow()
+
+    private val _onlineSearch = MutableStateFlow(OnlineSearchUiState())
+    val onlineSearch: StateFlow<OnlineSearchUiState> = _onlineSearch.asStateFlow()
+
+    val sources: StateFlow<List<BookSource>> = sourceRepository.observeSources()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _cacheState = MutableStateFlow(CacheUiState())
+    val cacheState: StateFlow<CacheUiState> = _cacheState.asStateFlow()
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
@@ -203,10 +258,14 @@ class ReaderViewModel(
     private var bookmarksJob: Job? = null
     private var saveJob: Job? = null
     private var searchJob: Job? = null
+    private var onlineSearchJob: Job? = null
+    private var cacheJob: Job? = null
+    private var lastFailedLoad: FailedLoad? = null
     private var contentKey = 0L
 
     init {
         savedStateHandle.get<Long>(KEY_OPEN_BOOK_ID)?.let { openBook(it) }
+        viewModelScope.launch { runCatching { sourceRepository.ensureDemoSource() } }
     }
 
     // ---- 书架 ----
@@ -346,6 +405,182 @@ class ReaderViewModel(
 
     fun fontFilePath(font: CustomFont): String = fontRepository.filePath(font)
 
+    // ---- 在线搜索与书源管理 ----
+
+    fun openOnlineSearch() {
+        onlineSearchJob?.cancel()
+        onlineSearchJob = null
+        _onlineSearch.value = OnlineSearchUiState(visible = true)
+    }
+
+    fun closeOnlineSearch() {
+        onlineSearchJob?.cancel()
+        onlineSearchJob = null
+        _onlineSearch.value = OnlineSearchUiState()
+    }
+
+    fun updateOnlineQuery(query: String) {
+        if (_onlineSearch.value.searching) {
+            onlineSearchJob?.cancel()
+            onlineSearchJob = null
+        }
+        _onlineSearch.update { it.copy(query = query, searching = false, error = null) }
+    }
+
+    fun submitOnlineSearch() {
+        val keyword = _onlineSearch.value.query.trim()
+        if (keyword.isEmpty()) {
+            _onlineSearch.update { it.copy(error = "请输入书名或作者关键词") }
+            return
+        }
+        onlineSearchJob?.cancel()
+        _onlineSearch.update {
+            it.copy(
+                searching = true,
+                results = emptyList(),
+                errors = emptyList(),
+                completed = false,
+                error = null,
+            )
+        }
+        onlineSearchJob = viewModelScope.launch {
+            val outcome = try {
+                withContext(Dispatchers.IO) { onlineLibrary.search(keyword) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _onlineSearch.update { current ->
+                    if (current.query.trim() == keyword) {
+                        current.copy(
+                            searching = false,
+                            completed = true,
+                            error = "搜索失败：${e.message ?: "未知错误"}",
+                        )
+                    } else {
+                        current
+                    }
+                }
+                return@launch
+            }
+            _onlineSearch.update { current ->
+                if (!current.visible || current.query.trim() != keyword) {
+                    current
+                } else {
+                    current.copy(
+                        searching = false,
+                        results = outcome.items,
+                        errors = outcome.errors,
+                        completed = true,
+                        error = null,
+                    )
+                }
+            }
+        }
+    }
+
+    fun addOnlineItem(item: OnlineSearchItem) {
+        val state = _onlineSearch.value
+        if (state.addingUrl != null || item.bookUrl in state.addedUrls) return
+        _onlineSearch.update { it.copy(addingUrl = item.bookUrl) }
+        viewModelScope.launch {
+            val outcome = runCatching {
+                withContext(Dispatchers.IO) { onlineLibrary.addOnlineBook(item) }
+            }.getOrElse { error ->
+                if (error is CancellationException) throw error
+                OnlineAddOutcome.Failure("加入书架失败：${error.message ?: "未知错误"}")
+            }
+            _onlineSearch.update { current ->
+                if (outcome is OnlineAddOutcome.Success) {
+                    current.copy(addingUrl = null, addedUrls = current.addedUrls + item.bookUrl)
+                } else {
+                    current.copy(addingUrl = null)
+                }
+            }
+            when (outcome) {
+                is OnlineAddOutcome.Success ->
+                    emitMessage("已加入书架《${item.title}》：${outcome.chapterCount} 章")
+                is OnlineAddOutcome.Failure -> emitMessage(outcome.message)
+            }
+        }
+    }
+
+    fun importSource(raw: String, onResult: (SourceSaveOutcome) -> Unit = {}) {
+        viewModelScope.launch {
+            val outcome = runCatching { sourceRepository.importSource(raw) }
+                .getOrElse { error -> SourceSaveOutcome.Failure("导入失败：${error.message ?: "未知错误"}") }
+            if (outcome is SourceSaveOutcome.Success) {
+                emitMessage("已导入书源「${outcome.source.definition.name}」")
+            }
+            onResult(outcome)
+        }
+    }
+
+    fun updateSource(sourceId: Long, raw: String, onResult: (SourceSaveOutcome) -> Unit = {}) {
+        viewModelScope.launch {
+            val outcome = runCatching { sourceRepository.updateSource(sourceId, raw) }
+                .getOrElse { error -> SourceSaveOutcome.Failure("保存失败：${error.message ?: "未知错误"}") }
+            if (outcome is SourceSaveOutcome.Success) {
+                emitMessage("已保存书源「${outcome.source.definition.name}」")
+            }
+            onResult(outcome)
+        }
+    }
+
+    fun setSourceEnabled(sourceId: Long, enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { sourceRepository.setEnabled(sourceId, enabled) }
+                .onFailure { emitMessage("切换书源状态失败：${it.message ?: "未知错误"}") }
+        }
+    }
+
+    fun deleteSource(sourceId: Long) {
+        viewModelScope.launch {
+            runCatching { sourceRepository.deleteSource(sourceId) }
+                .onSuccess { emitMessage("已删除书源") }
+                .onFailure { emitMessage("删除书源失败：${it.message ?: "未知错误"}") }
+        }
+    }
+
+    // ---- 在线阅读缓存 ----
+
+    fun cacheCurrentBook() {
+        val state = _readerState.value as? ReaderUiState.Open ?: return
+        val book = state.book
+        if (book.format != BookFormat.ONLINE) return
+        if (_cacheState.value.running) return
+        cacheJob?.cancel()
+        _cacheState.value = CacheUiState(bookId = book.id, running = true)
+        cacheJob = viewModelScope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    onlineLibrary.cacheBook(book.id) { cached, total ->
+                        _cacheState.update { current ->
+                            if (current.bookId == book.id) current.copy(cached = cached, total = total) else current
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                CacheResult(total = 0, cached = 0, failures = listOf("缓存失败：${e.message ?: "未知错误"}"))
+            }
+            _cacheState.value = CacheUiState(
+                bookId = book.id,
+                running = false,
+                finished = true,
+                cached = result.cached,
+                total = result.total,
+                failures = result.failures,
+            )
+            val message = if (result.failures.isEmpty()) {
+                "已缓存全部 ${result.cached}/${result.total} 章，可离线阅读"
+            } else {
+                "已缓存 ${result.cached}/${result.total} 章，${result.failures.size} 章失败"
+            }
+            emitMessage(message)
+        }
+    }
+
     // ---- 阅读页 ----
 
     fun openBook(bookId: Long) {
@@ -356,7 +591,9 @@ class ReaderViewModel(
         bookmarksJob = null
         saveJob?.cancel()
         closeSearchInternal()
-        _readerState.value = ReaderUiState.Loading
+        lastFailedLoad = null
+        _cacheState.value = CacheUiState()
+        _readerState.value = ReaderUiState.Loading()
         viewModelScope.launch {
             val book = repository.getBook(bookId)
             if (book == null) {
@@ -397,9 +634,23 @@ class ReaderViewModel(
         }
         bookmarksJob?.cancel()
         bookmarksJob = null
+        cacheJob?.cancel()
+        cacheJob = null
+        lastFailedLoad = null
+        _cacheState.value = CacheUiState()
         closeSearchInternal()
         savedStateHandle[KEY_OPEN_BOOK_ID] = null
         _readerState.value = ReaderUiState.Closed
+    }
+
+    /** 在线章节加载失败后重试同一章节。 */
+    fun retryLoad() {
+        val request = lastFailedLoad ?: return
+        val current = _readerState.value as? ReaderUiState.Failed ?: return
+        if (!current.canRetry) return
+        lastFailedLoad = null
+        _cacheState.update { if (it.bookId == request.book.id) it else CacheUiState() }
+        loadChapter(request.book, request.chapters, request.chapterIndex, request.charOffset)
     }
 
     /** 生命周期 onStop 时调用：取消防抖并立即保存当前位置。 */
@@ -498,7 +749,22 @@ class ReaderViewModel(
         }
     }
 
-    private fun searchInBook(book: Book, chapters: List<Chapter>, keyword: String): BookSearchOutcome {
+    private suspend fun searchInBook(book: Book, chapters: List<Chapter>, keyword: String): BookSearchOutcome {
+        if (book.format == BookFormat.ONLINE) {
+            val cachedTexts = HashMap<Int, String>()
+            for (chapter in chapters) {
+                onlineLibrary.loadCachedText(book.id, chapter.index)?.let { cachedTexts[chapter.index] = it }
+            }
+            if (cachedTexts.size < chapters.size) {
+                throw SourceException(
+                    "在线书籍需先缓存整本后才能全文搜索（已缓存 ${cachedTexts.size}/${chapters.size} 章），" +
+                        "请点击阅读页右上角缓存整本",
+                )
+            }
+            return BookSearcher.search(keyword, chapters) { chapter ->
+                cachedTexts[chapter.index]?.let { ChapterContent.fromPlainText(it).blocks } ?: emptyList()
+            }
+        }
         var loadedAny = false
         var lastError: Exception? = null
         val outcome = BookSearcher.search(keyword, chapters) { chapter ->
@@ -607,10 +873,34 @@ class ReaderViewModel(
     private fun loadChapter(book: Book, chapters: List<Chapter>, chapterIndex: Int, charOffset: Int) {
         saveJob?.cancel()
         saveJob = null
+        val online = book.format == BookFormat.ONLINE
+        if (online) {
+            _readerState.value = ReaderUiState.Loading("正在加载在线章节…")
+        }
         viewModelScope.launch {
             val chapter = chapters.getOrNull(chapterIndex)
             if (chapter == null) {
                 _readerState.value = ReaderUiState.Failed(book.id, "章节不存在")
+                return@launch
+            }
+            if (online) {
+                val loaded = try {
+                    withContext(Dispatchers.IO) {
+                        val text = onlineLibrary.loadChapterText(book, chapter)
+                        LoadedChapter(ChapterContent.fromPlainText(text))
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastFailedLoad = FailedLoad(book, chapters, chapterIndex, charOffset)
+                    _readerState.value = ReaderUiState.Failed(
+                        bookId = book.id,
+                        message = "在线章节加载失败：${e.message ?: "请检查网络或书源规则"}",
+                        canRetry = true,
+                    )
+                    return@launch
+                }
+                showLoadedChapter(book, chapters, chapterIndex, charOffset, loaded)
                 return@launch
             }
             val loaded = runCatching {
@@ -619,27 +909,37 @@ class ReaderViewModel(
                 _readerState.value = ReaderUiState.Failed(book.id, "无法读取正文：${error.message ?: "文件缺失"}")
                 return@launch
             }
-            val content = loaded.content
-            val target = if (charOffset > 0) ContentOutline.clampOffset(content.blocks, charOffset) else 0
-            val excerpt = ContentOutline.excerptAt(content.blocks, target)
-            val existing = _readerState.value as? ReaderUiState.Open
-            val bookmarks = if (existing != null && existing.book.id == book.id) existing.bookmarks else emptyList()
-            contentKey++
-            _readerState.value = ReaderUiState.Open(
-                book = book,
-                chapters = chapters,
-                chapterIndex = chapterIndex,
-                content = content,
-                resources = loaded.resources,
-                bookmarks = bookmarks,
-                currentCharOffset = target,
-                currentPageEndOffset = target,
-                currentExcerpt = excerpt,
-                targetCharOffset = target,
-                contentKey = contentKey,
-            )
-            persistCurrent()
+            showLoadedChapter(book, chapters, chapterIndex, charOffset, loaded)
         }
+    }
+
+    private suspend fun showLoadedChapter(
+        book: Book,
+        chapters: List<Chapter>,
+        chapterIndex: Int,
+        charOffset: Int,
+        loaded: LoadedChapter,
+    ) {
+        val content = loaded.content
+        val target = if (charOffset > 0) ContentOutline.clampOffset(content.blocks, charOffset) else 0
+        val excerpt = ContentOutline.excerptAt(content.blocks, target)
+        val existing = _readerState.value as? ReaderUiState.Open
+        val bookmarks = if (existing != null && existing.book.id == book.id) existing.bookmarks else emptyList()
+        contentKey++
+        _readerState.value = ReaderUiState.Open(
+            book = book,
+            chapters = chapters,
+            chapterIndex = chapterIndex,
+            content = content,
+            resources = loaded.resources,
+            bookmarks = bookmarks,
+            currentCharOffset = target,
+            currentPageEndOffset = target,
+            currentExcerpt = excerpt,
+            targetCharOffset = target,
+            contentKey = contentKey,
+        )
+        persistCurrent()
     }
 
     private suspend fun persistCurrent() {
@@ -678,6 +978,8 @@ class ReaderViewModel(
             groupRepository: GroupRepository,
             fontRepository: FontRepository,
             fontImporter: FontImporter,
+            sourceRepository: SourceRepository,
+            onlineLibrary: OnlineLibraryService,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ReaderViewModel(
@@ -688,6 +990,8 @@ class ReaderViewModel(
                     groupRepository = groupRepository,
                     fontRepository = fontRepository,
                     fontImporter = fontImporter,
+                    sourceRepository = sourceRepository,
+                    onlineLibrary = onlineLibrary,
                     savedStateHandle = createSavedStateHandle(),
                 )
             }

@@ -27,6 +27,8 @@ class MainActivity : ComponentActivity() {
             groupRepository = container.groupRepository,
             fontRepository = container.fontRepository,
             fontImporter = container.fontImporter,
+            sourceRepository = container.sourceRepository,
+            onlineLibrary = container.onlineLibrary,
         )
     }
 

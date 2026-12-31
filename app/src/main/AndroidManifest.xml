@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- 完全离线：不声明任何权限，导入 TXT 通过系统文件选择器（SAF）临时读取所选文件 -->
+    <!--
+        本地导入（TXT / EPUB / 字体）通过系统文件选择器（SAF）临时读取所选文件，不需要存储权限。
+        INTERNET 仅用于用户自行添加并启用的在线书源：搜索、拉取目录与正文、离线缓存；
+        应用不内置任何盗版或破解书源，内置示例书源仅作规则演示，禁用全部书源后不会发起任何网络请求。
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:name=".ReaderApplication"

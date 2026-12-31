@@ -26,9 +26,12 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -81,6 +84,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zenkit.reader.domain.BookFormat
 import com.zenkit.reader.domain.Bookmark
 import com.zenkit.reader.domain.BookmarkNotes
 import com.zenkit.reader.domain.Chapter
@@ -103,6 +107,7 @@ import com.zenkit.reader.ui.components.ReaderIconKind
 import com.zenkit.reader.ui.components.ReaderSettingsContent
 import com.zenkit.reader.ui.theme.LocalReaderPalette
 import com.zenkit.reader.ui.theme.ReaderPaperColors
+import com.zenkit.reader.ui.theme.ReaderShapes
 import com.zenkit.reader.ui.theme.readerPaperColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -138,6 +143,8 @@ fun ReaderScreen(
     onSearchQueryChange: (String) -> Unit = {},
     onJumpToSearchResult: (BookSearchResult) -> Unit = {},
     onUpdateBookmarkNote: (Long, String) -> Unit = { _, _ -> },
+    cacheState: CacheUiState = CacheUiState(),
+    onCacheBook: () -> Unit = {},
 ) {
     val palette = LocalReaderPalette.current
     val paper = readerPaperColors(settings.background, palette.isDark)
@@ -182,6 +189,16 @@ fun ReaderScreen(
                     }
                 },
                 actions = {
+                    if (state.book.format == BookFormat.ONLINE) {
+                        val caching = cacheState.bookId == state.book.id && cacheState.running
+                        IconButton(onClick = onCacheBook, enabled = !caching) {
+                            ReaderIcon(
+                                kind = ReaderIconKind.Download,
+                                contentDescription = if (caching) "正在缓存整本" else "缓存整本",
+                                tint = if (caching) paper.muted else paper.text,
+                            )
+                        }
+                    }
                     IconButton(onClick = onOpenSearch) {
                         ReaderIcon(
                             kind = ReaderIconKind.Search,
@@ -217,30 +234,39 @@ fun ReaderScreen(
             )
         },
     ) { padding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .background(paper.background),
         ) {
-            if (state.content.blocks.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(text = "（本章暂无正文）", color = paper.muted, fontSize = 14.sp)
+            if (state.book.format == BookFormat.ONLINE) {
+                OnlineReaderBanner(state = cacheState, bookId = state.book.id, paper = paper)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                if (state.content.blocks.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(text = "（本章暂无正文）", color = paper.muted, fontSize = 14.sp)
+                    }
+                } else {
+                    ReaderContent(
+                        state = state,
+                        settings = settings,
+                        paper = paper,
+                        customFonts = customFonts,
+                        fontPathResolver = fontPathResolver,
+                        onPageChanged = onPageChanged,
+                        onPrevChapter = onPrevChapter,
+                        onNextChapter = onNextChapter,
+                    )
                 }
-            } else {
-                ReaderContent(
-                    state = state,
-                    settings = settings,
-                    paper = paper,
-                    customFonts = customFonts,
-                    fontPathResolver = fontPathResolver,
-                    onPageChanged = onPageChanged,
-                    onPrevChapter = onPrevChapter,
-                    onNextChapter = onNextChapter,
-                )
             }
         }
     }
@@ -1114,9 +1140,54 @@ private val bookmarkTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPatte
 internal fun formatBookmarkTime(millis: Long): String =
     Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(bookmarkTimeFormatter)
 
-/** 阅读页打开失败时的占位页。 */
 @Composable
-fun ReaderFailedScreen(message: String, onBack: () -> Unit) {
+private fun OnlineReaderBanner(
+    state: CacheUiState,
+    bookId: Long,
+    paper: ReaderPaperColors,
+) {
+    val palette = LocalReaderPalette.current
+    val active = state.bookId == bookId
+    val failed = active && state.finished && state.failures.isNotEmpty()
+    val text = when {
+        active && state.running -> "正在缓存 ${state.cached}/${state.total} 章…"
+        failed -> "缓存完成 ${state.cached}/${state.total} 章，${state.failures.size} 章失败：${state.failures.first()}"
+        active && state.finished -> "已缓存全部 ${state.cached}/${state.total} 章，可离线阅读"
+        else -> "在线书籍 · 章节按需加载，点右上角可缓存整本离线阅读"
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 3.dp),
+    ) {
+        if (active && state.running && state.total > 0) {
+            LinearProgressIndicator(
+                progress = { state.cached.toFloat() / state.total },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp),
+                color = palette.accent,
+                trackColor = palette.surfaceAlt,
+            )
+            Spacer(Modifier.height(3.dp))
+        }
+        Text(
+            text = text,
+            color = if (failed) palette.danger else paper.muted,
+            fontSize = 11.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 阅读页打开失败时的占位页；在线章节加载失败时可重试。 */
+@Composable
+fun ReaderFailedScreen(
+    message: String,
+    onBack: () -> Unit,
+    onRetry: (() -> Unit)? = null,
+) {
     val palette = LocalReaderPalette.current
     Scaffold(containerColor = palette.background) { padding ->
         Column(
@@ -1127,10 +1198,28 @@ fun ReaderFailedScreen(message: String, onBack: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
         ) {
-            Text(text = "无法打开这本书", color = palette.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = if (onRetry != null) "章节加载失败" else "无法打开这本书",
+                color = palette.text,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
             Spacer(Modifier.height(8.dp))
             Text(text = message, color = palette.muted, fontSize = 13.sp, textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
+            if (onRetry != null) {
+                Button(
+                    onClick = onRetry,
+                    shape = ReaderShapes.Pill,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = palette.onAccent,
+                    ),
+                ) {
+                    Text("重试", fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(Modifier.height(4.dp))
+            }
             TextButton(onClick = onBack) {
                 Text("返回书架", color = palette.accent, fontWeight = FontWeight.SemiBold)
             }
@@ -1138,9 +1227,9 @@ fun ReaderFailedScreen(message: String, onBack: () -> Unit) {
     }
 }
 
-/** 打开书籍时的加载占位页。 */
+/** 打开书籍或加载在线章节时的加载占位页。 */
 @Composable
-fun ReaderLoadingScreen() {
+fun ReaderLoadingScreen(message: String = "正在打开…") {
     val palette = LocalReaderPalette.current
     Box(
         modifier = Modifier
@@ -1148,6 +1237,6 @@ fun ReaderLoadingScreen() {
             .background(palette.paper),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text = "正在打开…", color = palette.muted, fontSize = 14.sp)
+        Text(text = message, color = palette.muted, fontSize = 14.sp)
     }
 }

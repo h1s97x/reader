@@ -344,6 +344,45 @@ enum class ReaderIconKind(val vector: ImageVector) {
             }
         },
     ),
+    Globe(
+        build("Globe") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                fill = null,
+            ) {
+                moveTo(3f, 12f)
+                arcTo(9f, 9f, 0f, true, true, 21f, 12f)
+                arcTo(9f, 9f, 0f, true, true, 3f, 12f)
+                close()
+                moveTo(12f, 3f)
+                arcTo(4f, 9f, 0f, true, true, 12f, 21f)
+                arcTo(4f, 9f, 0f, true, true, 12f, 3f)
+                close()
+                moveTo(3f, 12f)
+                lineTo(21f, 12f)
+            }
+        },
+    ),
+    Download(
+        build("Download") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(19f, 9f)
+                lineTo(15f, 9f)
+                lineTo(15f, 3f)
+                lineTo(9f, 3f)
+                lineTo(9f, 9f)
+                lineTo(5f, 9f)
+                lineTo(12f, 16f)
+                close()
+                moveTo(5f, 18f)
+                lineTo(5f, 20f)
+                lineTo(19f, 20f)
+                lineTo(19f, 18f)
+                close()
+            }
+        },
+    ),
 }
 
 private fun build(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =

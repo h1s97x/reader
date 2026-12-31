@@ -112,6 +112,7 @@ fun BookshelfScreen(
     state: ShelfUiState,
     snackbarHostState: SnackbarHostState,
     onImport: () -> Unit,
+    onOpenOnlineSearch: () -> Unit,
     onOpenBook: (Long) -> Unit,
     onDeleteBook: (Long) -> Unit,
     onSettingsChange: (ReaderSettings) -> Unit,
@@ -149,6 +150,9 @@ fun BookshelfScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onOpenOnlineSearch) {
+                        ReaderIcon(ReaderIconKind.Globe, contentDescription = "在线搜索")
+                    }
                     Box {
                         IconButton(onClick = { sortMenuOpen = true }) {
                             ReaderIcon(ReaderIconKind.Sort, contentDescription = "排序")
@@ -205,7 +209,7 @@ fun BookshelfScreen(
                 )
             }
             if (state.books.isEmpty() && !state.filtering) {
-                EmptyShelf(onImport = onImport, importing = state.importing)
+                EmptyShelf(onImport = onImport, importing = state.importing, onOnlineSearch = onOpenOnlineSearch)
             } else {
                 ShelfSearchField(query = state.query, onQueryChange = onQueryChange)
                 GroupFilterRow(
@@ -276,7 +280,14 @@ fun BookshelfScreen(
             textContentColor = palette.text,
             title = { Text("删除书籍") },
             text = {
-                Text("确定删除《${target.book.title}》吗？阅读进度和书签会一并移除，本机正文文件也会被删除。")
+                val online = target.book.format == BookFormat.ONLINE
+                Text(
+                    if (online) {
+                        "确定删除《${target.book.title}》吗？阅读进度、书签和已缓存章节会一并移除。"
+                    } else {
+                        "确定删除《${target.book.title}》吗？阅读进度和书签会一并移除，本机正文文件也会被删除。"
+                    },
+                )
             },
             confirmButton = {
                 TextButton(
@@ -695,7 +706,7 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun EmptyShelf(onImport: () -> Unit, importing: Boolean) {
+private fun EmptyShelf(onImport: () -> Unit, importing: Boolean, onOnlineSearch: () -> Unit) {
     val palette = LocalReaderPalette.current
     Column(
         modifier = Modifier
@@ -717,7 +728,7 @@ private fun EmptyShelf(onImport: () -> Unit, importing: Boolean) {
         Text(text = "书架还是空的", color = palette.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "从本机选择 TXT 或 EPUB 小说导入即可离线阅读，\nTXT 支持 UTF-8 / GBK 等编码，EPUB 支持 2 / 3。",
+            text = "从本机选择 TXT 或 EPUB 小说导入即可离线阅读，\nTXT 支持 UTF-8 / GBK 等编码，EPUB 支持 2 / 3；\n也可以通过在线书源搜索并加入书架。",
             color = palette.muted,
             fontSize = 13.sp,
             textAlign = TextAlign.Center,
@@ -731,6 +742,10 @@ private fun EmptyShelf(onImport: () -> Unit, importing: Boolean) {
             colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
         ) {
             Text(if (importing) "正在导入…" else "导入书籍", fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(6.dp))
+        TextButton(onClick = onOnlineSearch) {
+            Text("在线搜索", color = palette.accent)
         }
     }
 }

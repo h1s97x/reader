@@ -29,6 +29,9 @@ fun ReaderApp(viewModel: ReaderViewModel) {
     val shelfState by viewModel.shelfState.collectAsStateWithLifecycle()
     val readerState by viewModel.readerState.collectAsStateWithLifecycle()
     val searchState by viewModel.bookSearch.collectAsStateWithLifecycle()
+    val onlineSearchState by viewModel.onlineSearch.collectAsStateWithLifecycle()
+    val sources by viewModel.sources.collectAsStateWithLifecycle()
+    val cacheState by viewModel.cacheState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
 
@@ -61,29 +64,48 @@ fun ReaderApp(viewModel: ReaderViewModel) {
     }
 
     when (val reader = readerState) {
-        ReaderUiState.Closed -> BookshelfScreen(
-            state = shelfState,
-            snackbarHostState = snackbarHostState,
-            onImport = onImport,
-            onOpenBook = viewModel::openBook,
-            onDeleteBook = viewModel::deleteBook,
-            onSettingsChange = viewModel::updateSettings,
-            onQueryChange = viewModel::updateShelfQuery,
-            onSelectGroup = viewModel::selectGroup,
-            onCreateGroup = viewModel::createGroup,
-            onDeleteGroup = viewModel::deleteGroup,
-            onSetBookGroup = viewModel::setBookGroup,
-            onImportFont = onImportFont,
-            onDeleteFont = viewModel::deleteFont,
-        )
+        ReaderUiState.Closed -> if (onlineSearchState.visible) {
+            BackHandler { viewModel.closeOnlineSearch() }
+            OnlineSearchScreen(
+                state = onlineSearchState,
+                sources = sources,
+                snackbarHostState = snackbarHostState,
+                onBack = viewModel::closeOnlineSearch,
+                onQueryChange = viewModel::updateOnlineQuery,
+                onSubmitSearch = viewModel::submitOnlineSearch,
+                onAddBook = viewModel::addOnlineItem,
+                onImportSource = viewModel::importSource,
+                onUpdateSource = viewModel::updateSource,
+                onSetSourceEnabled = viewModel::setSourceEnabled,
+                onDeleteSource = viewModel::deleteSource,
+            )
+        } else {
+            BookshelfScreen(
+                state = shelfState,
+                snackbarHostState = snackbarHostState,
+                onImport = onImport,
+                onOpenOnlineSearch = viewModel::openOnlineSearch,
+                onOpenBook = viewModel::openBook,
+                onDeleteBook = viewModel::deleteBook,
+                onSettingsChange = viewModel::updateSettings,
+                onQueryChange = viewModel::updateShelfQuery,
+                onSelectGroup = viewModel::selectGroup,
+                onCreateGroup = viewModel::createGroup,
+                onDeleteGroup = viewModel::deleteGroup,
+                onSetBookGroup = viewModel::setBookGroup,
+                onImportFont = onImportFont,
+                onDeleteFont = viewModel::deleteFont,
+            )
+        }
 
-        ReaderUiState.Loading -> ReaderLoadingScreen()
+        is ReaderUiState.Loading -> ReaderLoadingScreen(reader.message)
 
         is ReaderUiState.Failed -> {
             BackHandler { viewModel.closeBook() }
             ReaderFailedScreen(
                 message = reader.message,
                 onBack = viewModel::closeBook,
+                onRetry = if (reader.canRetry) viewModel::retryLoad else null,
             )
         }
 
@@ -113,6 +135,8 @@ fun ReaderApp(viewModel: ReaderViewModel) {
                 onSearchQueryChange = viewModel::updateSearchQuery,
                 onJumpToSearchResult = viewModel::jumpToSearchResult,
                 onUpdateBookmarkNote = viewModel::updateBookmarkNote,
+                cacheState = cacheState,
+                onCacheBook = viewModel::cacheCurrentBook,
             )
         }
     }

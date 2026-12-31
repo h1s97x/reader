@@ -2,6 +2,9 @@ package com.zenkit.reader.data
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.zenkit.reader.data.network.UrlConnectionHttpFetcher
+import com.zenkit.reader.domain.online.HttpFetcher
+import com.zenkit.reader.domain.online.SourceEngine
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -18,6 +21,7 @@ class AppContainer(context: Context) {
             progressDao = database.progressDao(),
             bookmarkDao = database.bookmarkDao(),
             groupDao = database.groupDao(),
+            onlineChapterDao = database.onlineChapterDao(),
             fileStore = fileStore,
             transaction = { block -> database.withTransaction { block() } },
         )
@@ -48,4 +52,26 @@ class AppContainer(context: Context) {
     val contentLoader: ChapterContentLoader by lazy { ChapterContentLoader(fileStore = fileStore) }
 
     val settingsStore: SettingsStore by lazy { SettingsStore(appContext.readerSettingsDataStore) }
+
+    private val httpFetcher: HttpFetcher by lazy { UrlConnectionHttpFetcher() }
+
+    val sourceEngine: SourceEngine by lazy { SourceEngine(httpFetcher) }
+
+    val sourceRepository: SourceRepository by lazy {
+        RoomSourceRepository(
+            sourceDao = database.sourceDao(),
+            isDemoSeeded = { settingsStore.isDemoSourceSeeded() },
+            markDemoSeeded = { settingsStore.markDemoSourceSeeded() },
+        )
+    }
+
+    val onlineLibrary: OnlineLibraryService by lazy {
+        OnlineLibraryService(
+            bookRepository = repository,
+            sourceRepository = sourceRepository,
+            chapterDao = database.chapterDao(),
+            onlineChapterDao = database.onlineChapterDao(),
+            engine = sourceEngine,
+        )
+    }
 }
