@@ -18,6 +18,7 @@ import com.zenkit.reader.domain.ReaderParagraphSpacing
 import com.zenkit.reader.domain.ReaderSettings
 import com.zenkit.reader.domain.ShelfSort
 import com.zenkit.reader.domain.ThemeMode
+import com.zenkit.reader.domain.tts.TtsSpeed
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -26,7 +27,7 @@ import java.io.IOException
 
 val Context.readerSettingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "reader_settings")
 
-/** 阅读与书架设置（DataStore Preferences）：主题、排版、背景、书架排序，修改后立即生效并持久化。 */
+/** 阅读与书架设置（DataStore Preferences）：主题、排版、背景、书架排序、听书语速与音色，修改后立即生效并持久化。 */
 class SettingsStore(
     private val dataStore: DataStore<Preferences>,
 ) {
@@ -78,6 +79,13 @@ class SettingsStore(
             } else {
                 prefs.remove(KEY_CUSTOM_FONT_ID)
             }
+            prefs[KEY_TTS_SPEED] = settings.ttsSpeed.name
+            val ttsVoice = settings.ttsVoice?.takeIf { it.isNotBlank() }
+            if (ttsVoice != null) {
+                prefs[KEY_TTS_VOICE] = ttsVoice
+            } else {
+                prefs.remove(KEY_TTS_VOICE)
+            }
         }
     }
 
@@ -92,6 +100,8 @@ class SettingsStore(
         margin = enumOrDefault(prefs[KEY_MARGIN], ReaderMargin.STANDARD),
         shelfSort = enumOrDefault(prefs[KEY_SHELF_SORT], ShelfSort.RECENT_READ),
         customFontId = prefs[KEY_CUSTOM_FONT_ID]?.takeIf { it > 0L },
+        ttsSpeed = enumOrDefault(prefs[KEY_TTS_SPEED], TtsSpeed.NORMAL),
+        ttsVoice = prefs[KEY_TTS_VOICE]?.takeIf { it.isNotBlank() },
     )
 
     private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, default: T): T =
@@ -109,5 +119,7 @@ class SettingsStore(
         val KEY_SHELF_SORT = stringPreferencesKey("shelf_sort")
         val KEY_CUSTOM_FONT_ID = longPreferencesKey("custom_font_id")
         val KEY_DEMO_SOURCE_SEEDED = booleanPreferencesKey("demo_source_seeded")
+        val KEY_TTS_SPEED = stringPreferencesKey("tts_speed")
+        val KEY_TTS_VOICE = stringPreferencesKey("tts_voice")
     }
 }

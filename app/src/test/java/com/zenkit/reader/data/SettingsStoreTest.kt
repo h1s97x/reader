@@ -13,6 +13,7 @@ import com.zenkit.reader.domain.ReaderParagraphSpacing
 import com.zenkit.reader.domain.ReaderSettings
 import com.zenkit.reader.domain.ShelfSort
 import com.zenkit.reader.domain.ThemeMode
+import com.zenkit.reader.domain.tts.TtsSpeed
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -35,6 +36,8 @@ class SettingsStoreTest {
         assertEquals(ReaderMargin.STANDARD, settings.margin)
         assertEquals(ShelfSort.RECENT_READ, settings.shelfSort)
         assertEquals(null, settings.customFontId)
+        assertEquals(TtsSpeed.NORMAL, settings.ttsSpeed)
+        assertEquals(null, settings.ttsVoice)
     }
 
     @Test
@@ -63,15 +66,37 @@ class SettingsStoreTest {
             margin = ReaderMargin.WIDE,
             shelfSort = ShelfSort.AUTHOR,
             customFontId = 42L,
+            ttsSpeed = TtsSpeed.FAST,
+            ttsVoice = "zh-cn-x-voice",
         )
         store.save(custom)
         val settings = store.settings.first()
         assertEquals(custom, settings)
         assertFalse(settings.firstLineIndent)
         assertEquals(42L, settings.customFontId)
+        assertEquals(TtsSpeed.FAST, settings.ttsSpeed)
+        assertEquals("zh-cn-x-voice", settings.ttsVoice)
 
-        store.save(custom.copy(customFontId = null))
-        assertEquals(null, store.settings.first().customFontId)
+        store.save(custom.copy(customFontId = null, ttsVoice = null))
+        val cleared = store.settings.first()
+        assertEquals(null, cleared.customFontId)
+        assertEquals(null, cleared.ttsVoice)
+        assertEquals(TtsSpeed.FAST, cleared.ttsSpeed)
+
+        store.save(custom.copy(ttsVoice = "   "))
+        assertEquals(null, store.settings.first().ttsVoice)
+    }
+
+    @Test
+    fun invalidTtsSpeedFallsBackToNormalAndBlankVoiceIsNull() = runTest {
+        val prefs = preferencesOf(
+            stringPreferencesKey("tts_speed") to "WARP",
+            stringPreferencesKey("tts_voice") to "  ",
+        )
+        val store = SettingsStore(FakePreferencesDataStore(prefs))
+        val settings = store.settings.first()
+        assertEquals(TtsSpeed.NORMAL, settings.ttsSpeed)
+        assertEquals(null, settings.ttsVoice)
     }
 
     @Test

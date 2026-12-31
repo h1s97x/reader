@@ -1,5 +1,7 @@
 package com.zenkit.reader.domain
 
+import com.zenkit.reader.domain.tts.TtsSpeed
+
 /** 应用主题模式。 */
 enum class ThemeMode(val label: String) {
     SYSTEM("跟随系统"),
@@ -66,4 +68,8 @@ data class ReaderSettings(
     val shelfSort: ShelfSort = ShelfSort.RECENT_READ,
     /** 选中的自定义字体 id；null 表示使用内置字体族。 */
     val customFontId: Long? = null,
+    /** 听书语速档位。 */
+    val ttsSpeed: TtsSpeed = TtsSpeed.NORMAL,
+    /** 听书音色（系统语音引擎的音色名）；null 表示跟随系统默认。 */
+    val ttsVoice: String? = null,
 )
