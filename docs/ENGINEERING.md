@@ -26,7 +26,7 @@
 - `:app:testDebugUnitTest`：28 个测试类、229 项单元测试全部通过（0 失败 / 0 错误 / 0 跳过）。其中 M3 新增 6 个测试类 64 项（书源解析 12、选择器 12、编码 6、引擎 15、书源仓库 8、在线服务 11），均使用假 HTTP 抓取器与假 DAO，不访问真实网络。
   - `domain`（152）：`CharsetDetectorTest` 13、`ChapterRulesTest` 6、`TxtBookIndexerTest` 14、`TxtChapterReaderTest` 5、`ParagraphsTest` 8、`BookMetaParserTest` 4、`ProgressCalculatorTest` 3、`ShelfSorterTest` 5、`ShelfFilterTest` 6、`ContentBlockTest` 8、`EpubParserTest` 14、`FontSnifferTest` 4、`BookSearcherTest` 6、`PaginatorTest` 11、`BookSourceParserTest` 12、`SourceSelectorsTest` 12、`SourceEncodingTest` 6、`SourceEngineTest` 15。
   - `data`（77）：`BookRepositoryTest` 7、`EntityMappingTest` 8、`SettingsStoreTest` 7、`TxtBookImporterTest` 8、`EpubBookImporterTest` 11、`ChapterContentLoaderTest` 9、`FontImporterTest` 5、`GroupRepositoryTest` 3、`SourceRepositoryTest` 8、`OnlineLibraryServiceTest` 11。
-- `:app:assembleDebug`：构建成功，产物 `app/build/outputs/apk/debug/app-debug.apk`（12,507,617 字节）。
+- `:app:assembleDebug`：构建成功，产物 `app/build/outputs/apk/debug/app-debug.apk`（12,507,621 字节，0.0.4 / VERSION_CODE=4）。
 - `:app:ktlintCheck`：主源码、单测源码与 Kotlin 脚本均通过，0 项告警。
 - 本地命令：`./gradlew :app:testDebugUnitTest :app:assembleDebug :app:ktlintCheck --no-daemon --console=plain`（未运行 `gradlew --stop`，未启动模拟器）。
 
