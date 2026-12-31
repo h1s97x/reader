@@ -79,6 +79,11 @@ data class ShelfUiState(
     val selectedGroupId: Long? = null,
     val customFonts: List<CustomFont> = emptyList(),
     val importingFont: Boolean = false,
+    /** 首帧数据尚未从数据库与设置流加载完成。 */
+    val loading: Boolean = true,
+    val totalBooks: Int = 0,
+    val localBooks: Int = 0,
+    val onlineBooks: Int = 0,
 ) {
     /** 是否正在按关键词或分组筛选（筛选时隐藏「继续阅读」卡片）。 */
     val filtering: Boolean get() = query.isNotBlank() || selectedGroupId != null
@@ -234,6 +239,7 @@ class ReaderViewModel(
         val activeGroup = groupId?.takeIf { id -> base.groups.any { it.id == id } }
         val filtered = ShelfFilter.filter(base.sorted, query, activeGroup, base.memberships)
         val filtering = query.isNotBlank() || activeGroup != null
+        val onlineBooks = base.sorted.count { it.book.format == BookFormat.ONLINE }
         ShelfUiState(
             books = filtered,
             recentBook = if (filtering) {
@@ -249,6 +255,10 @@ class ReaderViewModel(
             selectedGroupId = activeGroup,
             customFonts = fonts,
             importingFont = fontBusy,
+            loading = false,
+            totalBooks = base.sorted.size,
+            localBooks = base.sorted.size - onlineBooks,
+            onlineBooks = onlineBooks,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, ShelfUiState())
 

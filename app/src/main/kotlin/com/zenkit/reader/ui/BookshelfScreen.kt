@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,22 +18,19 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -39,8 +38,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,11 +61,19 @@ import com.zenkit.reader.domain.ProgressCalculator
 import com.zenkit.reader.domain.ReaderSettings
 import com.zenkit.reader.domain.ShelfBook
 import com.zenkit.reader.domain.ShelfSort
+import com.zenkit.reader.domain.online.BookSource
+import com.zenkit.reader.ui.components.ReaderCard
 import com.zenkit.reader.ui.components.ReaderIcon
+import com.zenkit.reader.ui.components.ReaderIconButton
 import com.zenkit.reader.ui.components.ReaderIconKind
-import com.zenkit.reader.ui.components.ReaderSettingsContent
+import com.zenkit.reader.ui.components.ReaderOptionChip
+import com.zenkit.reader.ui.components.ReaderPrimaryButton
+import com.zenkit.reader.ui.components.ReaderSearchField
+import com.zenkit.reader.ui.components.SkeletonBox
+import com.zenkit.reader.ui.components.TagPill
 import com.zenkit.reader.ui.theme.LocalReaderPalette
 import com.zenkit.reader.ui.theme.ReaderShapes
+import com.zenkit.reader.ui.theme.ReaderSpacing
 
 private val coverPalettes = listOf(
     Color(0xFF2E7D6B) to Color(0xFF3F937F),
@@ -79,6 +84,7 @@ private val coverPalettes = listOf(
     Color(0xFF4A6B3C) to Color(0xFF5F8650),
 )
 
+/** 书籍占位封面：按书名哈希取渐变、左侧书脊暗线与居中首字。 */
 @Composable
 fun CoverPlaceholder(
     title: String,
@@ -97,6 +103,13 @@ fun CoverPlaceholder(
             .background(Brush.linearGradient(listOf(start, end))),
         contentAlignment = Alignment.Center,
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(6.dp)
+                .align(Alignment.CenterStart)
+                .background(Color.Black.copy(alpha = 0.14f)),
+        )
         Text(
             text = initial,
             color = Color.White,
@@ -106,10 +119,10 @@ fun CoverPlaceholder(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BookshelfScreen(
     state: ShelfUiState,
+    sources: List<BookSource>,
     snackbarHostState: SnackbarHostState,
     onImport: () -> Unit,
     onOpenOnlineSearch: () -> Unit,
@@ -131,141 +144,91 @@ fun BookshelfScreen(
     var pendingDelete by remember { mutableStateOf<ShelfBook?>(null) }
     var assignTarget by remember { mutableStateOf<ShelfBook?>(null) }
 
+    if (showSettings) {
+        SettingsScreen(
+            state = state,
+            sources = sources,
+            snackbarHostState = snackbarHostState,
+            onBack = { showSettings = false },
+            onOpenOnlineSearch = {
+                showSettings = false
+                onOpenOnlineSearch()
+            },
+            onSettingsChange = onSettingsChange,
+            onImportFont = onImportFont,
+            onDeleteFont = onDeleteFont,
+        )
+        return
+    }
+
     Scaffold(
         containerColor = palette.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = palette.background,
-                    titleContentColor = palette.text,
-                    actionIconContentColor = palette.text,
-                ),
-                title = {
-                    Column {
-                        Text(
-                            text = "书架",
-                            style = androidx.compose.material3.MaterialTheme.typography.headlineLarge,
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = onOpenOnlineSearch) {
-                        ReaderIcon(ReaderIconKind.Globe, contentDescription = "在线搜索")
-                    }
-                    Box {
-                        IconButton(onClick = { sortMenuOpen = true }) {
-                            ReaderIcon(ReaderIconKind.Sort, contentDescription = "排序")
-                        }
-                        DropdownMenu(
-                            expanded = sortMenuOpen,
-                            onDismissRequest = { sortMenuOpen = false },
-                        ) {
-                            ShelfSort.entries.forEach { sort ->
-                                DropdownMenuItem(
-                                    text = { Text(sort.label) },
-                                    trailingIcon = if (sort == state.settings.shelfSort) {
-                                        {
-                                            ReaderIcon(
-                                                ReaderIconKind.Check,
-                                                contentDescription = null,
-                                                tint = palette.accent,
-                                                size = 18.dp,
-                                            )
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                    onClick = {
-                                        sortMenuOpen = false
-                                        onSettingsChange(state.settings.copy(shelfSort = sort))
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    IconButton(onClick = { showSettings = true }) {
-                        ReaderIcon(ReaderIconKind.Settings, contentDescription = "设置")
-                    }
-                    IconButton(onClick = onImport, enabled = !state.importing) {
-                        ReaderIcon(ReaderIconKind.Plus, contentDescription = "导入书籍")
-                    }
-                },
-            )
-        },
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
         ) {
+            ShelfHeader(
+                state = state,
+                sortMenuOpen = sortMenuOpen,
+                onSortMenuChange = { sortMenuOpen = it },
+                onOpenOnlineSearch = onOpenOnlineSearch,
+                onOpenSettings = { showSettings = true },
+                onImport = onImport,
+                onSelectSort = { sort ->
+                    sortMenuOpen = false
+                    onSettingsChange(state.settings.copy(shelfSort = sort))
+                },
+            )
             if (state.importing) {
                 LinearProgressIndicator(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
+                        .padding(horizontal = ReaderSpacing.screen),
                     color = palette.accent,
                     trackColor = palette.surfaceAlt,
                 )
             }
-            if (state.books.isEmpty() && !state.filtering) {
-                EmptyShelf(onImport = onImport, importing = state.importing, onOnlineSearch = onOpenOnlineSearch)
-            } else {
-                ShelfSearchField(query = state.query, onQueryChange = onQueryChange)
-                GroupFilterRow(
-                    groups = state.groups,
-                    selectedGroupId = state.selectedGroupId,
-                    onSelectGroup = onSelectGroup,
-                    onManageGroups = { showGroupManage = true },
+            when {
+                state.loading -> ShelfSkeleton()
+                state.books.isEmpty() && !state.filtering -> EmptyShelf(
+                    onImport = onImport,
+                    importing = state.importing,
+                    onOnlineSearch = onOpenOnlineSearch,
                 )
-                if (state.books.isEmpty()) {
-                    FilteredEmpty(
-                        onClear = {
-                            onQueryChange("")
-                            onSelectGroup(null)
-                        },
+                else -> {
+                    ReaderSearchField(
+                        value = state.query,
+                        onValueChange = onQueryChange,
+                        placeholder = "搜索书名或作者",
+                        onClear = { onQueryChange("") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = ReaderSpacing.screen, vertical = 6.dp),
                     )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (!state.filtering) {
-                            state.recentBook?.let { recent ->
-                                item(key = "recent_header") {
-                                    SectionLabel("继续阅读")
-                                }
-                                item(key = "recent_card") {
-                                    RecentCard(book = recent, onClick = { onOpenBook(recent.book.id) })
-                                }
-                            }
-                        }
-                        item(key = "all_header") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 8.dp, bottom = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                SectionLabel(if (state.filtering) "筛选结果" else "全部书籍")
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "${state.books.size} 本 · 按${state.settings.shelfSort.label}",
-                                    color = palette.muted,
-                                    fontSize = 12.sp,
-                                )
-                            }
-                        }
-                        items(state.books, key = { it.book.id }) { book ->
-                            BookRow(
-                                book = book,
-                                groupCount = state.groupMemberships[book.book.id].orEmpty().size,
-                                onClick = { onOpenBook(book.book.id) },
-                                onAssign = { assignTarget = book },
-                                onDelete = { pendingDelete = book },
-                            )
-                        }
+                    GroupFilterRow(
+                        groups = state.groups,
+                        selectedGroupId = state.selectedGroupId,
+                        onSelectGroup = onSelectGroup,
+                        onManageGroups = { showGroupManage = true },
+                    )
+                    if (state.books.isEmpty()) {
+                        FilteredEmpty(
+                            onClear = {
+                                onQueryChange("")
+                                onSelectGroup(null)
+                            },
+                        )
+                    } else {
+                        ShelfGrid(
+                            state = state,
+                            sources = sources,
+                            onOpenBook = onOpenBook,
+                            onAssign = { assignTarget = it },
+                            onDelete = { pendingDelete = it },
+                        )
                     }
                 }
             }
@@ -276,6 +239,7 @@ fun BookshelfScreen(
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             containerColor = palette.surface,
+            shape = ReaderShapes.Panel,
             titleContentColor = palette.text,
             textContentColor = palette.text,
             title = { Text("删除书籍") },
@@ -327,68 +291,108 @@ fun BookshelfScreen(
             onDeleteGroup = onDeleteGroup,
         )
     }
-
-    if (showSettings) {
-        AlertDialog(
-            onDismissRequest = { showSettings = false },
-            containerColor = palette.surface,
-            titleContentColor = palette.text,
-            textContentColor = palette.text,
-            title = { Text("阅读设置") },
-            text = {
-                ReaderSettingsContent(
-                    settings = state.settings,
-                    onSettingsChange = onSettingsChange,
-                    showShelfSort = true,
-                    customFonts = state.customFonts,
-                    importingFont = state.importingFont,
-                    onImportFont = onImportFont,
-                    onDeleteFont = onDeleteFont,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showSettings = false }) {
-                    Text("完成", color = palette.accent, fontWeight = FontWeight.SemiBold)
-                }
-            },
-        )
-    }
 }
 
 @Composable
-private fun ShelfSearchField(query: String, onQueryChange: (String) -> Unit) {
+private fun ShelfHeader(
+    state: ShelfUiState,
+    sortMenuOpen: Boolean,
+    onSortMenuChange: (Boolean) -> Unit,
+    onOpenOnlineSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onImport: () -> Unit,
+    onSelectSort: (ShelfSort) -> Unit,
+) {
     val palette = LocalReaderPalette.current
-    OutlinedTextField(
-        value = query,
-        onValueChange = onQueryChange,
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        singleLine = true,
-        placeholder = { Text("搜索书名或作者", color = palette.muted, fontSize = 14.sp) },
-        leadingIcon = {
-            ReaderIcon(ReaderIconKind.Search, contentDescription = null, tint = palette.muted, size = 19.dp)
-        },
-        trailingIcon = if (query.isNotEmpty()) {
-            {
-                IconButton(onClick = { onQueryChange("") }) {
-                    ReaderIcon(ReaderIconKind.Close, contentDescription = "清空搜索", tint = palette.muted, size = 18.dp)
+            .padding(start = ReaderSpacing.screen, end = ReaderSpacing.lg, top = 10.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "书架",
+                style = MaterialTheme.typography.headlineLarge,
+                color = palette.text,
+            )
+            val subtitle = when {
+                state.loading -> "正在整理书架…"
+                state.filtering -> "筛选结果 · ${state.books.size} 本"
+                else -> "本地 ${state.localBooks} 本 · 在线 ${state.onlineBooks} 本"
+            }
+            Text(
+                text = subtitle,
+                color = palette.muted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ReaderIconButton(
+                kind = ReaderIconKind.Globe,
+                contentDescription = "在线搜索",
+                onClick = onOpenOnlineSearch,
+                size = 38.dp,
+                iconSize = 19.dp,
+            )
+            Box {
+                ReaderIconButton(
+                    kind = ReaderIconKind.Sort,
+                    contentDescription = "排序",
+                    onClick = { onSortMenuChange(true) },
+                    size = 38.dp,
+                    iconSize = 19.dp,
+                )
+                DropdownMenu(
+                    expanded = sortMenuOpen,
+                    onDismissRequest = { onSortMenuChange(false) },
+                    containerColor = palette.surface,
+                    shape = ReaderShapes.Control,
+                ) {
+                    ShelfSort.entries.forEach { sort ->
+                        DropdownMenuItem(
+                            text = { Text(sort.label, color = palette.text, fontSize = 14.sp) },
+                            trailingIcon = if (sort == state.settings.shelfSort) {
+                                {
+                                    ReaderIcon(
+                                        ReaderIconKind.Check,
+                                        contentDescription = null,
+                                        tint = palette.accent,
+                                        size = 18.dp,
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            onClick = { onSelectSort(sort) },
+                        )
+                    }
                 }
             }
-        } else {
-            null
-        },
-        shape = RoundedCornerShape(16.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = palette.surface,
-            unfocusedContainerColor = palette.surface,
-            focusedBorderColor = palette.accent,
-            unfocusedBorderColor = palette.hairline,
-            cursorColor = palette.accent,
-            focusedTextColor = palette.text,
-            unfocusedTextColor = palette.text,
-        ),
-    )
+            ReaderIconButton(
+                kind = ReaderIconKind.Settings,
+                contentDescription = "设置",
+                onClick = onOpenSettings,
+                size = 38.dp,
+                iconSize = 19.dp,
+            )
+            ReaderIconButton(
+                kind = ReaderIconKind.Plus,
+                contentDescription = "导入书籍",
+                onClick = onImport,
+                enabled = !state.importing,
+                filled = true,
+                size = 38.dp,
+                iconSize = 19.dp,
+            )
+        }
+    }
 }
 
 @Composable
@@ -403,17 +407,17 @@ private fun GroupFilterRow(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = ReaderSpacing.screen, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ShelfChip(
+        ReaderOptionChip(
             label = "全部",
             selected = selectedGroupId == null,
             onClick = { onSelectGroup(null) },
         )
         groups.forEach { group ->
-            ShelfChip(
+            ReaderOptionChip(
                 label = group.name,
                 selected = selectedGroupId == group.id,
                 onClick = { onSelectGroup(group.id) },
@@ -428,21 +432,300 @@ private fun GroupFilterRow(
 }
 
 @Composable
-private fun ShelfChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun ShelfGrid(
+    state: ShelfUiState,
+    sources: List<BookSource>,
+    onOpenBook: (Long) -> Unit,
+    onAssign: (ShelfBook) -> Unit,
+    onDelete: (ShelfBook) -> Unit,
+) {
     val palette = LocalReaderPalette.current
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = { Text(label, fontSize = 13.sp) },
-        shape = ReaderShapes.Pill,
-        colors = FilterChipDefaults.filterChipColors(
-            containerColor = palette.surface,
-            labelColor = palette.text,
-            selectedContainerColor = palette.accentSoft,
-            selectedLabelColor = palette.onAccentSoft,
-        ),
-        border = null,
-    )
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(3),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = ReaderSpacing.screen, end = ReaderSpacing.screen, top = 6.dp, bottom = 28.dp),
+        horizontalArrangement = Arrangement.spacedBy(ReaderSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        if (!state.filtering) {
+            state.recentBook?.let { recent ->
+                item(key = "recent_card", span = { GridItemSpan(maxLineSpan) }) {
+                    Column {
+                        Text(
+                            text = "继续阅读",
+                            color = palette.text,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(bottom = 10.dp),
+                        )
+                        RecentCard(book = recent, onClick = { onOpenBook(recent.book.id) })
+                    }
+                }
+            }
+        }
+        item(key = "all_header", span = { GridItemSpan(maxLineSpan) }) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (state.filtering) "筛选结果" else "全部书籍",
+                    color = palette.text,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "${state.books.size} 本 · 按${state.settings.shelfSort.label}",
+                    color = palette.muted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        items(state.books, key = { it.book.id }) { book ->
+            BookCoverCard(
+                book = book,
+                groupCount = state.groupMemberships[book.book.id].orEmpty().size,
+                sourceName = book.book.sourceId?.let { id -> sources.firstOrNull { it.id == id }?.definition?.name },
+                onClick = { onOpenBook(book.book.id) },
+                onAssign = { onAssign(book) },
+                onDelete = { onDelete(book) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun BookCoverCard(
+    book: ShelfBook,
+    groupCount: Int,
+    sourceName: String?,
+    onClick: () -> Unit,
+    onAssign: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val palette = LocalReaderPalette.current
+    var menuOpen by remember { mutableStateOf(false) }
+    Column {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.72f)
+                .clip(ReaderShapes.Cover)
+                .background(Color.Transparent)
+                .clickable(onClick = onClick),
+        ) {
+            val index = ((book.book.title.hashCode() % coverPalettes.size) + coverPalettes.size) % coverPalettes.size
+            val (start, end) = coverPalettes[index]
+            val initial = book.book.title.trim().firstOrNull()?.toString() ?: "书"
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(ReaderShapes.Cover)
+                    .background(Brush.linearGradient(listOf(start, end))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .width(7.dp)
+                        .align(Alignment.CenterStart)
+                        .background(Color.Black.copy(alpha = 0.14f)),
+                )
+                Text(
+                    text = initial,
+                    color = Color.White,
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            val online = book.book.format == BookFormat.ONLINE
+            TagPill(
+                text = if (online) {
+                    if (sourceName.isNullOrBlank()) "在线" else "在线 · $sourceName"
+                } else {
+                    book.book.format.label
+                },
+                container = if (online) palette.onlineSoft else Color(0xE6FFFFFF),
+                content = if (online) palette.onOnlineSoft else Color(0xFF1A1A1C),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp),
+            )
+            if (groupCount > 0) {
+                TagPill(
+                    text = "分组 $groupCount",
+                    container = Color(0x99000000),
+                    content = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = book.book.title,
+            color = palette.text,
+            fontSize = 14.sp,
+            lineHeight = 19.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = metaLine(book.book.author, if (book.book.format == BookFormat.ONLINE) "在线" else book.book.format.label),
+            color = palette.muted,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LinearProgressIndicator(
+                progress = { book.percent.coerceIn(0f, 1f) },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(3.dp)
+                    .clip(ReaderShapes.Pill),
+                color = if (book.book.format == BookFormat.ONLINE) palette.online else palette.accent,
+                trackColor = palette.surfaceAlt,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = ProgressCalculator.percentLabel(book.percent),
+                color = palette.muted,
+                fontSize = 10.sp,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "第 ${book.chapterIndex + 1} / ${book.book.chapterCount} 章",
+                color = palette.muted,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Box {
+                ReaderIconButton(
+                    kind = ReaderIconKind.More,
+                    contentDescription = "更多操作《${book.book.title}》",
+                    onClick = { menuOpen = true },
+                    tint = palette.muted,
+                    size = 26.dp,
+                    iconSize = 15.dp,
+                )
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                    containerColor = palette.surface,
+                    shape = ReaderShapes.Control,
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("归类分组", color = palette.text, fontSize = 14.sp) },
+                        leadingIcon = {
+                            ReaderIcon(ReaderIconKind.Folder, contentDescription = null, tint = palette.text, size = 17.dp)
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onAssign()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("删除", color = palette.danger, fontSize = 14.sp) },
+                        leadingIcon = {
+                            ReaderIcon(ReaderIconKind.Trash, contentDescription = null, tint = palette.danger, size = 17.dp)
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onDelete()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShelfSkeleton() {
+    val palette = LocalReaderPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = ReaderSpacing.screen),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        SkeletonBox(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            shape = ReaderShapes.Pill,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(ReaderSpacing.md)) {
+            repeat(3) {
+                Column(modifier = Modifier.weight(1f)) {
+                    SkeletonBox(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(0.72f),
+                        shape = ReaderShapes.Cover,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    SkeletonBox(
+                        modifier = Modifier
+                            .fillMaxWidth(0.85f)
+                            .height(12.dp),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    SkeletonBox(
+                        modifier = Modifier
+                            .fillMaxWidth(0.55f)
+                            .height(10.dp),
+                    )
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(ReaderSpacing.md)) {
+            repeat(3) {
+                Column(modifier = Modifier.weight(1f)) {
+                    SkeletonBox(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(0.72f),
+                        shape = ReaderShapes.Cover,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    SkeletonBox(
+                        modifier = Modifier
+                            .fillMaxWidth(0.85f)
+                            .height(12.dp),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    SkeletonBox(
+                        modifier = Modifier
+                            .fillMaxWidth(0.55f)
+                            .height(10.dp),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = "正在加载书架与阅读设置…",
+            color = palette.muted,
+            fontSize = 12.sp,
+        )
+    }
 }
 
 @Composable
@@ -455,8 +738,16 @@ private fun FilteredEmpty(onClear: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        ReaderIcon(ReaderIconKind.Search, contentDescription = null, tint = palette.muted, size = 34.dp)
-        Spacer(Modifier.height(12.dp))
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(ReaderShapes.Panel)
+                .background(palette.surfaceAlt),
+            contentAlignment = Alignment.Center,
+        ) {
+            ReaderIcon(ReaderIconKind.Search, contentDescription = null, tint = palette.muted, size = 30.dp)
+        }
+        Spacer(Modifier.height(14.dp))
         Text(text = "没有符合条件的书籍", color = palette.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(6.dp))
         Text(
@@ -487,6 +778,7 @@ private fun AssignGroupsDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = palette.surface,
+        shape = ReaderShapes.Panel,
         titleContentColor = palette.text,
         textContentColor = palette.text,
         title = {
@@ -516,12 +808,17 @@ private fun AssignGroupsDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(ReaderShapes.Control)
                                 .clickable { onToggleGroup(group.id, !checked) }
                                 .padding(vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Checkbox(checked = checked, onCheckedChange = null, modifier = Modifier.padding(8.dp))
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = null,
+                                modifier = Modifier.padding(8.dp),
+                                colors = readerCheckboxColors(),
+                            )
                             Text(
                                 text = group.name,
                                 color = palette.text,
@@ -544,6 +841,8 @@ private fun AssignGroupsDialog(
                     label = { Text("新建分组并归类") },
                     isError = error != null,
                     supportingText = error?.let { message -> { Text(message, color = palette.danger) } },
+                    shape = ReaderShapes.Field,
+                    colors = readerDialogFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -589,6 +888,7 @@ private fun GroupManageDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = palette.surface,
+        shape = ReaderShapes.Panel,
         titleContentColor = palette.text,
         textContentColor = palette.text,
         title = { Text("管理分组 · ${groups.size} 个") },
@@ -641,14 +941,14 @@ private fun GroupManageDialog(
                                     Text("取消", color = palette.muted, fontSize = 12.sp)
                                 }
                             } else {
-                                IconButton(onClick = { pendingDeleteId = group.id }) {
-                                    ReaderIcon(
-                                        kind = ReaderIconKind.Trash,
-                                        contentDescription = "删除分组 ${group.name}",
-                                        tint = palette.muted,
-                                        size = 18.dp,
-                                    )
-                                }
+                                ReaderIconButton(
+                                    kind = ReaderIconKind.Trash,
+                                    contentDescription = "删除分组 ${group.name}",
+                                    onClick = { pendingDeleteId = group.id },
+                                    tint = palette.muted,
+                                    size = 34.dp,
+                                    iconSize = 17.dp,
+                                )
                             }
                         }
                     }
@@ -664,6 +964,8 @@ private fun GroupManageDialog(
                     label = { Text("新建分组（最多 20 字）") },
                     isError = error != null,
                     supportingText = error?.let { message -> { Text(message, color = palette.danger) } },
+                    shape = ReaderShapes.Field,
+                    colors = readerDialogFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -695,15 +997,24 @@ private fun GroupManageDialog(
 }
 
 @Composable
-private fun SectionLabel(text: String) {
-    val palette = LocalReaderPalette.current
-    Text(
-        text = text,
-        color = palette.text,
-        fontSize = 15.sp,
-        fontWeight = FontWeight.SemiBold,
-    )
-}
+private fun readerCheckboxColors() = CheckboxDefaults.colors(
+    checkedColor = LocalReaderPalette.current.accent,
+    checkmarkColor = LocalReaderPalette.current.onAccent,
+    uncheckedColor = LocalReaderPalette.current.muted,
+)
+
+@Composable
+private fun readerDialogFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = LocalReaderPalette.current.surfaceAlt,
+    unfocusedContainerColor = LocalReaderPalette.current.surfaceAlt,
+    focusedBorderColor = LocalReaderPalette.current.accent,
+    unfocusedBorderColor = LocalReaderPalette.current.outline,
+    cursorColor = LocalReaderPalette.current.accent,
+    focusedTextColor = LocalReaderPalette.current.text,
+    unfocusedTextColor = LocalReaderPalette.current.text,
+    focusedLabelColor = LocalReaderPalette.current.accent,
+    unfocusedLabelColor = LocalReaderPalette.current.muted,
+)
 
 @Composable
 private fun EmptyShelf(onImport: () -> Unit, importing: Boolean, onOnlineSearch: () -> Unit) {
@@ -717,15 +1028,15 @@ private fun EmptyShelf(onImport: () -> Unit, importing: Boolean, onOnlineSearch:
     ) {
         Box(
             modifier = Modifier
-                .size(84.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .background(palette.surface),
+                .size(96.dp)
+                .clip(ReaderShapes.Panel)
+                .background(palette.accentSoft),
             contentAlignment = Alignment.Center,
         ) {
-            ReaderIcon(ReaderIconKind.Book, contentDescription = null, tint = palette.accent, size = 38.dp)
+            ReaderIcon(ReaderIconKind.Book, contentDescription = null, tint = palette.onAccentSoft, size = 42.dp)
         }
-        Spacer(Modifier.height(18.dp))
-        Text(text = "书架还是空的", color = palette.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(20.dp))
+        Text(text = "书架还是空的", color = palette.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text(
             text = "从本机选择 TXT 或 EPUB 小说导入即可离线阅读，\nTXT 支持 UTF-8 / GBK 等编码，EPUB 支持 2 / 3；\n也可以通过在线书源搜索并加入书架。",
@@ -734,18 +1045,25 @@ private fun EmptyShelf(onImport: () -> Unit, importing: Boolean, onOnlineSearch:
             textAlign = TextAlign.Center,
             lineHeight = 20.sp,
         )
-        Spacer(Modifier.height(22.dp))
-        Button(
+        Spacer(Modifier.height(24.dp))
+        ReaderPrimaryButton(
+            text = if (importing) "正在导入…" else "导入书籍",
             onClick = onImport,
             enabled = !importing,
-            shape = ReaderShapes.Pill,
-            colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
+            icon = ReaderIconKind.Plus,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .clip(ReaderShapes.Pill)
+                .background(palette.surface)
+                .clickable(onClick = onOnlineSearch)
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(if (importing) "正在导入…" else "导入书籍", fontWeight = FontWeight.SemiBold)
-        }
-        Spacer(Modifier.height(6.dp))
-        TextButton(onClick = onOnlineSearch) {
-            Text("在线搜索", color = palette.accent)
+            ReaderIcon(ReaderIconKind.Globe, contentDescription = null, tint = palette.text, size = 17.dp)
+            Spacer(Modifier.width(6.dp))
+            Text("在线搜索", color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
     }
 }
@@ -753,125 +1071,88 @@ private fun EmptyShelf(onImport: () -> Unit, importing: Boolean, onOnlineSearch:
 @Composable
 private fun RecentCard(book: ShelfBook, onClick: () -> Unit) {
     val palette = LocalReaderPalette.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(ReaderShapes.Panel)
-            .background(palette.surface)
-            .clickable(onClick = onClick)
-            .padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    ReaderCard(
+        onClick = onClick,
+        shape = ReaderShapes.Panel,
+        contentPadding = PaddingValues(16.dp),
     ) {
-        CoverPlaceholder(title = book.book.title, width = 52.dp, height = 70.dp, fontSize = 20)
-        Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = book.book.title,
-                color = palette.text,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = book.progress?.locator?.excerpt?.takeIf { it.isNotBlank() } ?: book.book.let { metaLine(it.author, it.format.label) },
-                color = palette.muted,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(8.dp))
-            LinearProgressIndicator(
-                progress = { book.percent.coerceIn(0f, 1f) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(ReaderShapes.Pill),
-                color = palette.accent,
-                trackColor = palette.surfaceAlt,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "上次读到第 ${book.chapterIndex + 1} / ${book.book.chapterCount} 章 · ${ProgressCalculator.percentLabel(book.percent)}",
-                color = palette.muted,
-                fontSize = 11.sp,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        ReaderIcon(ReaderIconKind.ChevronRight, contentDescription = null, tint = palette.muted, size = 20.dp)
-    }
-}
-
-@Composable
-private fun BookRow(
-    book: ShelfBook,
-    groupCount: Int,
-    onClick: () -> Unit,
-    onAssign: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val palette = LocalReaderPalette.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(ReaderShapes.Control)
-            .background(palette.surface)
-            .clickable(onClick = onClick)
-            .padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CoverPlaceholder(title = book.book.title)
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = book.book.title,
-                color = palette.text,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(3.dp))
-            val formatInfo = if (book.book.format == BookFormat.EPUB) {
-                listOfNotNull(book.book.encoding.takeIf { it.isNotBlank() }, "EPUB").joinToString(" ")
-            } else {
-                listOfNotNull(book.book.format.label, book.book.encoding.takeIf { it.isNotBlank() }).joinToString(" · ")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CoverPlaceholder(title = book.book.title, width = 62.dp, height = 84.dp, fontSize = 24)
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TagPill(
+                        text = if (book.book.format == BookFormat.ONLINE) "继续阅读 · 在线" else "继续阅读",
+                        container = palette.accentSoft,
+                        content = palette.onAccentSoft,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = ProgressCalculator.percentLabel(book.percent),
+                        color = palette.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = book.book.title,
+                    color = palette.text,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = book.progress?.locator?.excerpt?.takeIf { it.isNotBlank() }
+                        ?: metaLine(book.book.author, book.book.format.label),
+                    color = palette.muted,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(
+                    progress = { book.percent.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(ReaderShapes.Pill),
+                    color = if (book.book.format == BookFormat.ONLINE) palette.online else palette.accent,
+                    trackColor = palette.surfaceAlt,
+                )
+                Spacer(Modifier.height(7.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "上次读到第 ${book.chapterIndex + 1} / ${book.book.chapterCount} 章 · ${ProgressCalculator.percentLabel(book.percent)}",
+                        color = palette.muted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "继续",
+                        color = palette.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    ReaderIcon(
+                        kind = ReaderIconKind.ArrowRight,
+                        contentDescription = null,
+                        tint = palette.accent,
+                        size = 15.dp,
+                    )
+                }
             }
-            Text(
-                text = metaLine(book.book.author, formatInfo),
-                color = palette.muted,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(8.dp))
-            LinearProgressIndicator(
-                progress = { book.percent.coerceIn(0f, 1f) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(ReaderShapes.Pill),
-                color = palette.accent,
-                trackColor = palette.surfaceAlt,
-            )
-            Spacer(Modifier.height(5.dp))
-            Text(
-                text = "第 ${book.chapterIndex + 1} / ${book.book.chapterCount} 章 · ${ProgressCalculator.percentLabel(book.percent)}",
-                color = palette.muted,
-                fontSize = 11.sp,
-            )
-        }
-        IconButton(onClick = onAssign) {
-            ReaderIcon(
-                kind = ReaderIconKind.Folder,
-                contentDescription = if (groupCount > 0) "归类分组（已归入 $groupCount 个）" else "归类分组",
-                tint = if (groupCount > 0) palette.accent else palette.muted,
-                size = 19.dp,
-            )
-        }
-        IconButton(onClick = onDelete) {
-            ReaderIcon(ReaderIconKind.Trash, contentDescription = "删除《${book.book.title}》", tint = palette.muted, size = 19.dp)
         }
     }
 }

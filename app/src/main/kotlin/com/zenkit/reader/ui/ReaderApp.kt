@@ -82,6 +82,7 @@ fun ReaderApp(viewModel: ReaderViewModel) {
         } else {
             BookshelfScreen(
                 state = shelfState,
+                sources = sources,
                 snackbarHostState = snackbarHostState,
                 onImport = onImport,
                 onOpenOnlineSearch = viewModel::openOnlineSearch,
