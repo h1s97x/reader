@@ -364,6 +364,112 @@ enum class ReaderIconKind(val vector: ImageVector) {
             }
         },
     ),
+    More(
+        build("More") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 8f)
+                curveTo(13.1f, 8f, 14f, 7.1f, 14f, 6f)
+                curveTo(14f, 4.9f, 13.1f, 4f, 12f, 4f)
+                curveTo(10.9f, 4f, 10f, 4.9f, 10f, 6f)
+                curveTo(10f, 7.1f, 10.9f, 8f, 12f, 8f)
+                close()
+                moveTo(12f, 10f)
+                curveTo(10.9f, 10f, 10f, 10.9f, 10f, 12f)
+                curveTo(10f, 13.1f, 10.9f, 14f, 12f, 14f)
+                curveTo(13.1f, 14f, 14f, 13.1f, 14f, 12f)
+                curveTo(14f, 10.9f, 13.1f, 10f, 12f, 10f)
+                close()
+                moveTo(12f, 16f)
+                curveTo(10.9f, 16f, 10f, 16.9f, 10f, 18f)
+                curveTo(10f, 19.1f, 10.9f, 20f, 12f, 20f)
+                curveTo(13.1f, 20f, 14f, 19.1f, 14f, 18f)
+                curveTo(14f, 16.9f, 13.1f, 16f, 12f, 16f)
+                close()
+            }
+        },
+    ),
+    ArrowRight(
+        build("ArrowRight") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 4f)
+                lineTo(10.59f, 5.41f)
+                lineTo(16.17f, 11f)
+                lineTo(4f, 11f)
+                lineTo(4f, 13f)
+                lineTo(16.17f, 13f)
+                lineTo(10.59f, 18.59f)
+                lineTo(12f, 20f)
+                lineTo(20f, 12f)
+                close()
+            }
+        },
+    ),
+    Layers(
+        build("Layers") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(11.99f, 18.54f)
+                lineTo(4.62f, 11.73f)
+                lineTo(3f, 13.24f)
+                lineTo(12f, 21.49f)
+                lineTo(21f, 13.24f)
+                lineTo(19.37f, 11.73f)
+                close()
+                moveTo(12f, 16.49f)
+                lineTo(19.36f, 9.68f)
+                lineTo(21f, 8.16f)
+                lineTo(12f, 0f)
+                lineTo(3f, 8.16f)
+                lineTo(4.63f, 9.68f)
+                close()
+                moveTo(12f, 2.98f)
+                lineTo(17.74f, 8.16f)
+                lineTo(12f, 13.49f)
+                lineTo(6.26f, 8.16f)
+                close()
+            }
+        },
+    ),
+    Info(
+        build("Info") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 2f)
+                curveTo(6.48f, 2f, 2f, 6.48f, 2f, 12f)
+                curveTo(2f, 17.52f, 6.48f, 22f, 12f, 22f)
+                curveTo(17.52f, 22f, 22f, 17.52f, 22f, 12f)
+                curveTo(22f, 6.48f, 17.52f, 2f, 12f, 2f)
+                close()
+                moveTo(12f, 20f)
+                curveTo(7.59f, 20f, 4f, 16.41f, 4f, 12f)
+                curveTo(4f, 7.59f, 7.59f, 4f, 12f, 4f)
+                curveTo(16.41f, 4f, 20f, 7.59f, 20f, 12f)
+                curveTo(20f, 16.41f, 16.41f, 20f, 12f, 20f)
+                close()
+                moveTo(11f, 7f)
+                lineTo(13f, 7f)
+                lineTo(13f, 9f)
+                lineTo(11f, 9f)
+                close()
+                moveTo(11f, 11f)
+                lineTo(13f, 11f)
+                lineTo(13f, 17f)
+                lineTo(11f, 17f)
+                close()
+            }
+        },
+    ),
+    ChevronDown(
+        build("ChevronDown") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(7.41f, 8.59f)
+                lineTo(12f, 13.17f)
+                lineTo(16.59f, 8.59f)
+                lineTo(18f, 10f)
+                lineTo(12f, 16f)
+                lineTo(6f, 10f)
+                close()
+            }
+        },
+    ),
     Download(
         build("Download") {
             path(fill = SolidColor(Color.Black)) {
