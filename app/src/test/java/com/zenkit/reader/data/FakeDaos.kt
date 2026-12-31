@@ -13,6 +13,9 @@ internal class FakeBookDao : BookDao {
 
     override suspend fun getBook(bookId: Long): BookEntity? = state.value.firstOrNull { it.id == bookId }
 
+    override suspend fun findOnlineBook(sourceId: Long, bookUrl: String): BookEntity? =
+        state.value.firstOrNull { it.sourceId == sourceId && it.bookUrl == bookUrl }
+
     override suspend fun insert(book: BookEntity): Long {
         val id = if (book.id == 0L) nextId++ else book.id
         state.value = state.value.filterNot { it.id == id } + book.copy(id = id)
@@ -40,6 +43,12 @@ internal class FakeChapterDao : ChapterDao {
     override suspend fun insertAll(chapters: List<ChapterEntity>) {
         val keys = chapters.map { it.bookId to it.chapterIndex }.toSet()
         state.value = state.value.filterNot { (it.bookId to it.chapterIndex) in keys } + chapters
+    }
+
+    override suspend fun updateCharCount(bookId: Long, chapterIndex: Int, charCount: Int) {
+        state.value = state.value.map {
+            if (it.bookId == bookId && it.chapterIndex == chapterIndex) it.copy(charCount = charCount) else it
+        }
     }
 
     override suspend fun deleteForBook(bookId: Long) {
@@ -157,6 +166,65 @@ internal class FakeFontDao : FontDao {
     }
 }
 
+internal class FakeSourceDao : SourceDao {
+    private val state = MutableStateFlow<List<BookSourceEntity>>(emptyList())
+    private var nextId = 1L
+
+    override fun observeSources(): Flow<List<BookSourceEntity>> = state
+
+    override suspend fun getSources(): List<BookSourceEntity> =
+        state.value.sortedWith(compareByDescending<BookSourceEntity> { it.builtInDemo }.thenBy { it.createdAt }.thenBy { it.id })
+
+    override suspend fun getSource(sourceId: Long): BookSourceEntity? = state.value.firstOrNull { it.id == sourceId }
+
+    override suspend fun getSourceByKey(sourceKey: String): BookSourceEntity? =
+        state.value.firstOrNull { it.sourceKey == sourceKey }
+
+    override suspend fun count(): Int = state.value.size
+
+    override suspend fun insert(source: BookSourceEntity): Long {
+        val id = if (source.id == 0L) nextId++ else source.id
+        state.value = state.value + source.copy(id = id)
+        return id
+    }
+
+    override suspend fun update(source: BookSourceEntity) {
+        state.value = state.value.map { if (it.id == source.id) source else it }
+    }
+
+    override suspend fun delete(sourceId: Long) {
+        state.value = state.value.filterNot { it.id == sourceId }
+    }
+}
+
+internal class FakeOnlineChapterDao : OnlineChapterDao {
+    private val state = MutableStateFlow<List<OnlineChapterEntity>>(emptyList())
+
+    override suspend fun get(bookId: Long, chapterIndex: Int): OnlineChapterEntity? =
+        state.value.firstOrNull { it.bookId == bookId && it.chapterIndex == chapterIndex }
+
+    override suspend fun getForBook(bookId: Long): List<OnlineChapterEntity> =
+        state.value.filter { it.bookId == bookId }.sortedBy { it.chapterIndex }
+
+    override suspend fun getCachedIndexes(bookId: Long): List<Int> =
+        state.value.filter { it.bookId == bookId }.map { it.chapterIndex }.sorted()
+
+    override suspend fun countForBook(bookId: Long): Int = state.value.count { it.bookId == bookId }
+
+    override suspend fun upsert(chapter: OnlineChapterEntity) {
+        state.value = state.value.filterNot { it.bookId == chapter.bookId && it.chapterIndex == chapter.chapterIndex } +
+            chapter
+    }
+
+    override suspend fun delete(bookId: Long, chapterIndex: Int) {
+        state.value = state.value.filterNot { it.bookId == bookId && it.chapterIndex == chapterIndex }
+    }
+
+    override suspend fun deleteForBook(bookId: Long) {
+        state.value = state.value.filterNot { it.bookId == bookId }
+    }
+}
+
 internal fun fakeTransaction(): suspend (suspend () -> Unit) -> Unit = { block -> block() }
 
 internal fun fakeRepository(
@@ -166,12 +234,14 @@ internal fun fakeRepository(
     progressDao: FakeProgressDao = FakeProgressDao(),
     bookmarkDao: FakeBookmarkDao = FakeBookmarkDao(),
     groupDao: FakeGroupDao = FakeGroupDao(),
+    onlineChapterDao: FakeOnlineChapterDao = FakeOnlineChapterDao(),
 ): RoomBookRepository = RoomBookRepository(
     bookDao = bookDao,
     chapterDao = chapterDao,
     progressDao = progressDao,
     bookmarkDao = bookmarkDao,
     groupDao = groupDao,
+    onlineChapterDao = onlineChapterDao,
     fileStore = fileStore,
     transaction = fakeTransaction(),
 )

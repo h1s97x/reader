@@ -20,6 +20,8 @@ interface BookRepository {
 
     suspend fun getBook(bookId: Long): Book?
 
+    suspend fun findOnlineBook(sourceId: Long, bookUrl: String): Book?
+
     suspend fun getChapters(bookId: Long): List<Chapter>
 
     suspend fun getChapter(bookId: Long, chapterIndex: Int): Chapter?
@@ -43,6 +45,7 @@ class RoomBookRepository(
     private val progressDao: ProgressDao,
     private val bookmarkDao: BookmarkDao,
     private val groupDao: GroupDao,
+    private val onlineChapterDao: OnlineChapterDao,
     private val fileStore: BookFileStore,
     private val transaction: suspend (suspend () -> Unit) -> Unit,
 ) : BookRepository {
@@ -61,6 +64,9 @@ class RoomBookRepository(
         bookmarkDao.observeBookmarks(bookId).map { list -> list.map { it.toDomain() } }
 
     override suspend fun getBook(bookId: Long): Book? = bookDao.getBook(bookId)?.toDomain()
+
+    override suspend fun findOnlineBook(sourceId: Long, bookUrl: String): Book? =
+        bookDao.findOnlineBook(sourceId, bookUrl)?.toDomain()
 
     override suspend fun getChapters(bookId: Long): List<Chapter> =
         chapterDao.getChapters(bookId).map { it.toDomain() }
@@ -97,6 +103,7 @@ class RoomBookRepository(
             groupDao.deleteLinksForBook(bookId)
             bookmarkDao.deleteForBook(bookId)
             progressDao.deleteForBook(bookId)
+            onlineChapterDao.deleteForBook(bookId)
             chapterDao.deleteForBook(bookId)
             bookDao.delete(bookId)
         }

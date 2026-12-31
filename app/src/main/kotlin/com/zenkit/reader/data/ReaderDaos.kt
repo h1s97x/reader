@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -13,6 +14,9 @@ interface BookDao {
 
     @Query("SELECT * FROM books WHERE id = :bookId")
     suspend fun getBook(bookId: Long): BookEntity?
+
+    @Query("SELECT * FROM books WHERE sourceId = :sourceId AND bookUrl = :bookUrl LIMIT 1")
+    suspend fun findOnlineBook(sourceId: Long, bookUrl: String): BookEntity?
 
     @Insert
     suspend fun insert(book: BookEntity): Long
@@ -34,6 +38,9 @@ interface ChapterDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(chapters: List<ChapterEntity>)
+
+    @Query("UPDATE chapters SET charCount = :charCount WHERE bookId = :bookId AND chapterIndex = :chapterIndex")
+    suspend fun updateCharCount(bookId: Long, chapterIndex: Int, charCount: Int)
 
     @Query("DELETE FROM chapters WHERE bookId = :bookId")
     suspend fun deleteForBook(bookId: Long)
@@ -118,4 +125,55 @@ interface FontDao {
 
     @Query("DELETE FROM custom_fonts WHERE id = :fontId")
     suspend fun delete(fontId: Long)
+}
+
+@Dao
+interface SourceDao {
+    @Query("SELECT * FROM book_sources ORDER BY builtInDemo DESC, createdAt ASC, id ASC")
+    fun observeSources(): Flow<List<BookSourceEntity>>
+
+    @Query("SELECT * FROM book_sources ORDER BY builtInDemo DESC, createdAt ASC, id ASC")
+    suspend fun getSources(): List<BookSourceEntity>
+
+    @Query("SELECT * FROM book_sources WHERE id = :sourceId")
+    suspend fun getSource(sourceId: Long): BookSourceEntity?
+
+    @Query("SELECT * FROM book_sources WHERE sourceKey = :sourceKey")
+    suspend fun getSourceByKey(sourceKey: String): BookSourceEntity?
+
+    @Query("SELECT COUNT(*) FROM book_sources")
+    suspend fun count(): Int
+
+    @Insert
+    suspend fun insert(source: BookSourceEntity): Long
+
+    @Update
+    suspend fun update(source: BookSourceEntity)
+
+    @Query("DELETE FROM book_sources WHERE id = :sourceId")
+    suspend fun delete(sourceId: Long)
+}
+
+@Dao
+interface OnlineChapterDao {
+    @Query("SELECT * FROM online_chapters WHERE bookId = :bookId AND chapterIndex = :chapterIndex")
+    suspend fun get(bookId: Long, chapterIndex: Int): OnlineChapterEntity?
+
+    @Query("SELECT * FROM online_chapters WHERE bookId = :bookId ORDER BY chapterIndex ASC")
+    suspend fun getForBook(bookId: Long): List<OnlineChapterEntity>
+
+    @Query("SELECT chapterIndex FROM online_chapters WHERE bookId = :bookId")
+    suspend fun getCachedIndexes(bookId: Long): List<Int>
+
+    @Query("SELECT COUNT(*) FROM online_chapters WHERE bookId = :bookId")
+    suspend fun countForBook(bookId: Long): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(chapter: OnlineChapterEntity)
+
+    @Query("DELETE FROM online_chapters WHERE bookId = :bookId AND chapterIndex = :chapterIndex")
+    suspend fun delete(bookId: Long, chapterIndex: Int)
+
+    @Query("DELETE FROM online_chapters WHERE bookId = :bookId")
+    suspend fun deleteForBook(bookId: Long)
 }

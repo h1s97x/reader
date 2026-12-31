@@ -42,7 +42,8 @@ class ChapterContentLoader(
         }
 
     private fun isEpub(book: Book, chapter: Chapter): Boolean =
-        book.format == BookFormat.EPUB || chapter.source.isNotBlank()
+        book.format == BookFormat.EPUB ||
+            (book.format != BookFormat.ONLINE && chapter.source.isNotBlank())
 
     private fun loadTxt(book: Book, chapter: Chapter): LoadedChapter {
         val text = TxtChapterReader(fileStore.file(book.filePath)).read(chapter)

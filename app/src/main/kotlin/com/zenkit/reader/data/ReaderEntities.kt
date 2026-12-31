@@ -14,6 +14,9 @@ import com.zenkit.reader.domain.CustomFont
 import com.zenkit.reader.domain.Locator
 import com.zenkit.reader.domain.ReadingProgress
 import com.zenkit.reader.domain.font.FontFormat
+import com.zenkit.reader.domain.online.BookSource
+import com.zenkit.reader.domain.online.BookSourceParser
+import com.zenkit.reader.domain.online.SourceParseOutcome
 
 @Entity(tableName = "books")
 data class BookEntity(
@@ -28,6 +31,11 @@ data class BookEntity(
     val chapterCount: Int,
     val importedAt: Long,
     val lastReadAt: Long?,
+    /** 在线书籍所属书源 id；本地 TXT / EPUB 为 null。 */
+    val sourceId: Long? = null,
+    /** 在线书籍详情页地址；本地书籍为空字符串。 */
+    @ColumnInfo(defaultValue = "")
+    val bookUrl: String = "",
 )
 
 @Entity(tableName = "chapters", primaryKeys = ["bookId", "chapterIndex"])
@@ -106,6 +114,33 @@ data class CustomFontEntity(
     val importedAt: Long,
 )
 
+@Entity(tableName = "book_sources", indices = [Index(value = ["sourceKey"], unique = true)])
+data class BookSourceEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val sourceKey: String,
+    val name: String,
+    val description: String,
+    val baseUrl: String,
+    /** 校验通过的完整书源 JSON，用于编辑与重新加载规则。 */
+    val definitionJson: String,
+    val enabled: Boolean,
+    val builtInDemo: Boolean,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
+@Entity(tableName = "online_chapters", primaryKeys = ["bookId", "chapterIndex"])
+data class OnlineChapterEntity(
+    val bookId: Long,
+    val chapterIndex: Int,
+    val url: String,
+    val title: String,
+    /** 清洗后的正文纯文本，段落以换行分隔。 */
+    val text: String,
+    val charCount: Int,
+    val cachedAt: Long,
+)
+
 fun BookEntity.toDomain(): Book = Book(
     id = id,
     title = title,
@@ -118,6 +153,8 @@ fun BookEntity.toDomain(): Book = Book(
     chapterCount = chapterCount,
     importedAt = importedAt,
     lastReadAt = lastReadAt,
+    sourceId = sourceId,
+    bookUrl = bookUrl,
 )
 
 fun Book.toEntity(): BookEntity = BookEntity(
@@ -132,6 +169,8 @@ fun Book.toEntity(): BookEntity = BookEntity(
     chapterCount = chapterCount,
     importedAt = importedAt,
     lastReadAt = lastReadAt,
+    sourceId = sourceId,
+    bookUrl = bookUrl,
 )
 
 fun ChapterEntity.toDomain(): Chapter = Chapter(
@@ -203,4 +242,29 @@ fun CustomFont.toEntity(): CustomFontEntity = CustomFontEntity(
     fileName = fileName,
     format = format.name,
     importedAt = importedAt,
+)
+
+fun BookSourceEntity.toDomain(): BookSource? = when (val outcome = BookSourceParser.parse(definitionJson)) {
+    is SourceParseOutcome.Success -> BookSource(
+        id = id,
+        definition = outcome.definition,
+        enabled = enabled,
+        builtInDemo = builtInDemo,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+    is SourceParseOutcome.Failure -> null
+}
+
+fun BookSource.toEntity(): BookSourceEntity = BookSourceEntity(
+    id = id,
+    sourceKey = definition.sourceKey,
+    name = definition.name,
+    description = definition.description,
+    baseUrl = definition.baseUrl,
+    definitionJson = BookSourceParser.encode(definition),
+    enabled = enabled,
+    builtInDemo = builtInDemo,
+    createdAt = createdAt,
+    updatedAt = updatedAt,
 )

@@ -20,6 +20,7 @@ import com.zenkit.reader.domain.ShelfSort
 import com.zenkit.reader.domain.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
@@ -45,6 +46,18 @@ class SettingsStore(
 
     suspend fun setShelfSort(sort: ShelfSort) {
         dataStore.edit { it[KEY_SHELF_SORT] = sort.name }
+    }
+
+    /** 是否已执行过首次启动的示例书源初始化（避免用户删除示例书源后重启又被恢复）。 */
+    suspend fun isDemoSourceSeeded(): Boolean = dataStore.data
+        .catch { e ->
+            if (e is IOException) emit(emptyPreferences()) else throw e
+        }
+        .map { it[KEY_DEMO_SOURCE_SEEDED] ?: false }
+        .first()
+
+    suspend fun markDemoSourceSeeded() {
+        dataStore.edit { it[KEY_DEMO_SOURCE_SEEDED] = true }
     }
 
     /** 一次性保存全部设置（排版面板修改时调用）。 */
@@ -95,5 +108,6 @@ class SettingsStore(
         val KEY_MARGIN = stringPreferencesKey("margin")
         val KEY_SHELF_SORT = stringPreferencesKey("shelf_sort")
         val KEY_CUSTOM_FONT_ID = longPreferencesKey("custom_font_id")
+        val KEY_DEMO_SOURCE_SEEDED = booleanPreferencesKey("demo_source_seeded")
     }
 }

@@ -16,8 +16,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BookGroupEntity::class,
         BookGroupLinkEntity::class,
         CustomFontEntity::class,
+        BookSourceEntity::class,
+        OnlineChapterEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class ReaderDatabase : RoomDatabase() {
@@ -27,6 +29,8 @@ abstract class ReaderDatabase : RoomDatabase() {
     abstract fun bookmarkDao(): BookmarkDao
     abstract fun groupDao(): GroupDao
     abstract fun fontDao(): FontDao
+    abstract fun sourceDao(): SourceDao
+    abstract fun onlineChapterDao(): OnlineChapterDao
 
     companion object {
         /** v2：章节表新增 EPUB 条目路径列，TXT 旧数据默认为空字符串。 */
@@ -71,10 +75,45 @@ abstract class ReaderDatabase : RoomDatabase() {
             }
         }
 
+        /** v4：books 增加在线书源列；新增书源表与在线章节缓存表。 */
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE books ADD COLUMN sourceId INTEGER")
+                db.execSQL("ALTER TABLE books ADD COLUMN bookUrl TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `book_sources` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`sourceKey` TEXT NOT NULL, " +
+                        "`name` TEXT NOT NULL, " +
+                        "`description` TEXT NOT NULL, " +
+                        "`baseUrl` TEXT NOT NULL, " +
+                        "`definitionJson` TEXT NOT NULL, " +
+                        "`enabled` INTEGER NOT NULL, " +
+                        "`builtInDemo` INTEGER NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL)",
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_book_sources_sourceKey` ON `book_sources` (`sourceKey`)",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `online_chapters` (" +
+                        "`bookId` INTEGER NOT NULL, " +
+                        "`chapterIndex` INTEGER NOT NULL, " +
+                        "`url` TEXT NOT NULL, " +
+                        "`title` TEXT NOT NULL, " +
+                        "`text` TEXT NOT NULL, " +
+                        "`charCount` INTEGER NOT NULL, " +
+                        "`cachedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`bookId`, `chapterIndex`))",
+                )
+            }
+        }
+
         fun build(context: Context): ReaderDatabase = Room.databaseBuilder(
             context.applicationContext,
             ReaderDatabase::class.java,
             "reader.db",
-        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
     }
 }
