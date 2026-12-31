@@ -26,7 +26,7 @@
 - `:app:testDebugUnitTest`：28 个测试类、229 项单元测试全部通过（0 失败 / 0 错误 / 0 跳过）。M3.5 为纯界面视觉改版，未改动领域与数据层逻辑，未新增测试类。
   - `domain`（152）：`CharsetDetectorTest` 13、`ChapterRulesTest` 6、`TxtBookIndexerTest` 14、`TxtChapterReaderTest` 5、`ParagraphsTest` 8、`BookMetaParserTest` 4、`ProgressCalculatorTest` 3、`ShelfSorterTest` 5、`ShelfFilterTest` 6、`ContentBlockTest` 8、`EpubParserTest` 14、`FontSnifferTest` 4、`BookSearcherTest` 6、`PaginatorTest` 11、`BookSourceParserTest` 12、`SourceSelectorsTest` 12、`SourceEncodingTest` 6、`SourceEngineTest` 15。
   - `data`（77）：`BookRepositoryTest` 7、`EntityMappingTest` 8、`SettingsStoreTest` 7、`TxtBookImporterTest` 8、`EpubBookImporterTest` 11、`ChapterContentLoaderTest` 9、`FontImporterTest` 5、`GroupRepositoryTest` 3、`SourceRepositoryTest` 8、`OnlineLibraryServiceTest` 11。
-- `:app:assembleDebug`：构建成功，产物 `app/build/outputs/apk/debug/app-debug.apk`（12,906,211 字节，0.0.5 / VERSION_CODE=5）。
+- `:app:assembleDebug`：构建成功，产物 `app/build/outputs/apk/debug/app-debug.apk`（12,622,309 字节，0.0.5 / VERSION_CODE=5，经 aapt2 badging 核对）。
 - `:app:ktlintCheck`：主源码、单测源码与 Kotlin 脚本均通过，0 项告警。
 - 本地命令：`./gradlew :app:testDebugUnitTest :app:assembleDebug :app:ktlintCheck --no-daemon --console=plain`（未运行 `gradlew --stop`，未启动模拟器）。
 
