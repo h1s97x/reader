@@ -32,6 +32,7 @@ fun ReaderApp(viewModel: ReaderViewModel) {
     val onlineSearchState by viewModel.onlineSearch.collectAsStateWithLifecycle()
     val sources by viewModel.sources.collectAsStateWithLifecycle()
     val cacheState by viewModel.cacheState.collectAsStateWithLifecycle()
+    val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
 
@@ -96,6 +97,9 @@ fun ReaderApp(viewModel: ReaderViewModel) {
                 onSetBookGroup = viewModel::setBookGroup,
                 onImportFont = onImportFont,
                 onDeleteFont = viewModel::deleteFont,
+                ttsState = ttsState,
+                onPrepareTts = viewModel::prepareTts,
+                onRetryTts = viewModel::retryTts,
             )
         }
 
@@ -138,6 +142,13 @@ fun ReaderApp(viewModel: ReaderViewModel) {
                 onUpdateBookmarkNote = viewModel::updateBookmarkNote,
                 cacheState = cacheState,
                 onCacheBook = viewModel::cacheCurrentBook,
+                ttsState = ttsState,
+                onToggleTts = viewModel::toggleTts,
+                onStopTts = viewModel::stopTts,
+                onPrevTtsSegment = viewModel::ttsPrevSegment,
+                onNextTtsSegment = viewModel::ttsNextSegment,
+                onPrepareTts = viewModel::prepareTts,
+                onRetryTts = viewModel::retryTts,
             )
         }
     }

@@ -23,6 +23,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,18 +34,22 @@ import androidx.compose.ui.unit.sp
 import com.zenkit.reader.BuildConfig
 import com.zenkit.reader.domain.ReaderSettings
 import com.zenkit.reader.domain.online.BookSource
+import com.zenkit.reader.domain.tts.TtsUiState
 import com.zenkit.reader.ui.components.ReaderCard
 import com.zenkit.reader.ui.components.ReaderIcon
 import com.zenkit.reader.ui.components.ReaderIconButton
 import com.zenkit.reader.ui.components.ReaderIconKind
 import com.zenkit.reader.ui.components.ReaderSettingsContent
 import com.zenkit.reader.ui.components.SectionHeader
+import com.zenkit.reader.ui.components.TtsEngineStatusBlock
+import com.zenkit.reader.ui.components.TtsSpeedChips
+import com.zenkit.reader.ui.components.TtsVoiceChips
 import com.zenkit.reader.ui.theme.LocalReaderPalette
 import com.zenkit.reader.ui.theme.ReaderShapes
 import com.zenkit.reader.ui.theme.ReaderSpacing
 
 /**
- * 设置页：按「阅读外观 / 文字排版 / 字体 / 书架排序 / 书源 / 数据 / 关于」场景分组，
+ * 设置页：按「阅读外观 / 文字排版 / 字体 / 书架排序 / 听书 / 书源 / 数据 / 关于」场景分组，
  * 每组一张卡片呈现，控件样式与阅读页排版抽屉保持一致。
  */
 @Composable
@@ -57,9 +62,13 @@ fun SettingsScreen(
     onSettingsChange: (ReaderSettings) -> Unit,
     onImportFont: () -> Unit,
     onDeleteFont: (Long) -> Unit,
+    ttsState: TtsUiState = TtsUiState(),
+    onPrepareTts: () -> Unit = {},
+    onRetryTts: () -> Unit = {},
 ) {
     val palette = LocalReaderPalette.current
     BackHandler(onBack = onBack)
+    LaunchedEffect(Unit) { onPrepareTts() }
     Scaffold(
         containerColor = palette.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -111,6 +120,58 @@ fun SettingsScreen(
                     onImportFont = onImportFont,
                     onDeleteFont = onDeleteFont,
                 )
+
+                ReaderCard {
+                    SectionHeader(
+                        title = "听书（TTS）",
+                        subtitle = "调用系统自带的文字转语音引擎朗读正文，不内置语音包、不新增依赖与权限",
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    TtsEngineStatusBlock(state = ttsState, onRetry = onRetryTts)
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "语速",
+                        color = palette.muted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    TtsSpeedChips(
+                        selected = state.settings.ttsSpeed,
+                        onSelect = { speed -> onSettingsChange(state.settings.copy(ttsSpeed = speed)) },
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "音色",
+                        color = palette.muted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = when {
+                            !ttsState.engineReady -> "检测到系统语音引擎后显示可选音色，默认跟随系统"
+                            ttsState.voices.isEmpty() -> "系统未提供可选中文音色，将使用默认中文语音"
+                            else -> "共 ${ttsState.voices.size} 个中文音色，默认跟随系统"
+                        },
+                        color = palette.muted,
+                        fontSize = 11.sp,
+                        lineHeight = 17.sp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    TtsVoiceChips(
+                        selectedVoice = state.settings.ttsVoice,
+                        voices = ttsState.voices,
+                        onSelect = { voice -> onSettingsChange(state.settings.copy(ttsVoice = voice)) },
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "阅读页底部「听书」按钮可播放 / 暂停 / 停止、切换上一段 / 下一段；朗读进度会同步到阅读位置，读完本章自动接下一章。切到后台或来电、其他音频占用时会自动暂停，回到应用点击继续即可恢复。\n无可用语音引擎或缺少中文语音数据时，听书会给出明确提示并降级为仅阅读，其余功能不受影响；可在系统设置 → 辅助功能 → 文字转语音（TTS）中安装或启用系统引擎并下载中文语音数据，再回到本页重试检测。",
+                        color = palette.muted,
+                        fontSize = 11.sp,
+                        lineHeight = 17.sp,
+                    )
+                }
 
                 val enabledSources = sources.count { it.enabled }
                 ReaderCard {

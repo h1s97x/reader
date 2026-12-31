@@ -115,6 +115,7 @@ import com.zenkit.reader.domain.pagination.PageElement
 import com.zenkit.reader.domain.pagination.Paginator
 import com.zenkit.reader.domain.pagination.lineSpec
 import com.zenkit.reader.domain.search.BookSearchResult
+import com.zenkit.reader.domain.tts.TtsUiState
 import com.zenkit.reader.ui.components.ReaderBottomSheet
 import com.zenkit.reader.ui.components.ReaderIcon
 import com.zenkit.reader.ui.components.ReaderIconButton
@@ -167,17 +168,27 @@ fun ReaderScreen(
     onUpdateBookmarkNote: (Long, String) -> Unit = { _, _ -> },
     cacheState: CacheUiState = CacheUiState(),
     onCacheBook: () -> Unit = {},
+    ttsState: TtsUiState = TtsUiState(),
+    onToggleTts: () -> Unit = {},
+    onStopTts: () -> Unit = {},
+    onPrevTtsSegment: () -> Unit = {},
+    onNextTtsSegment: () -> Unit = {},
+    onPrepareTts: () -> Unit = {},
+    onRetryTts: () -> Unit = {},
 ) {
     val palette = LocalReaderPalette.current
     val paper = readerPaperColors(settings.background, palette.isDark)
     var showToc by remember { mutableStateOf(false) }
     var showBookmarks by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showTts by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(false) }
     var currentPage by remember(state.contentKey) { mutableStateOf(0) }
     var totalPages by remember(state.contentKey) { mutableStateOf(0) }
     var jumpRequest by remember(state.contentKey) { mutableStateOf<Int?>(null) }
     var scrubPage by remember(state.contentKey) { mutableStateOf<Int?>(null) }
+    val ttsActive = ttsState.sessionActive
+    val ttsBarVisible = ttsActive && !controlsVisible && !showTts
     val bookmarked = state.pageBookmark() != null
     val chapterCount = state.chapters.size.coerceAtLeast(1)
     val shownPage = if (totalPages > 0) currentPage.coerceIn(0, totalPages - 1) else 0
@@ -281,6 +292,11 @@ fun ReaderScreen(
                 onToc = { showToc = true },
                 onBookmarks = { showBookmarks = true },
                 onSettings = { showSettings = true },
+                ttsActive = ttsActive,
+                onTts = {
+                    showTts = true
+                    onPrepareTts()
+                },
             )
         }
 
@@ -289,7 +305,43 @@ fun ReaderScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = if (controlsVisible) 190.dp else 16.dp),
+                .padding(
+                    bottom = when {
+                        controlsVisible -> 190.dp
+                        ttsBarVisible -> 84.dp
+                        else -> 16.dp
+                    },
+                ),
+        )
+
+        if (ttsBarVisible) {
+            TtsMiniBar(
+                state = ttsState,
+                onOpen = {
+                    showTts = true
+                    onPrepareTts()
+                },
+                onToggle = onToggleTts,
+                onStop = onStopTts,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(start = ReaderSpacing.lg, end = ReaderSpacing.lg, bottom = ReaderSpacing.md),
+            )
+        }
+    }
+
+    if (showTts) {
+        TtsSheet(
+            state = ttsState,
+            settings = settings,
+            onDismiss = { showTts = false },
+            onToggle = onToggleTts,
+            onStop = onStopTts,
+            onPrev = onPrevTtsSegment,
+            onNext = onNextTtsSegment,
+            onRetry = onRetryTts,
+            onSettingsChange = onSettingsChange,
         )
     }
 
@@ -490,6 +542,8 @@ private fun ReaderBottomOverlay(
     onToc: () -> Unit,
     onBookmarks: () -> Unit,
     onSettings: () -> Unit,
+    ttsActive: Boolean,
+    onTts: () -> Unit,
 ) {
     val palette = LocalReaderPalette.current
     val sliderPage = (scrubPage ?: currentPage).coerceIn(0, (totalPages - 1).coerceAtLeast(0))
@@ -548,6 +602,12 @@ private fun ReaderBottomOverlay(
                 onClick = onBookmarks,
             )
             ReaderBottomControl(
+                kind = ReaderIconKind.Headphones,
+                label = "听书",
+                onClick = onTts,
+                highlight = ttsActive,
+            )
+            ReaderBottomControl(
                 kind = ReaderIconKind.ChevronRight,
                 label = "下一章",
                 onClick = onNextChapter,
@@ -568,22 +628,33 @@ private fun ReaderBottomControl(
     label: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    highlight: Boolean = false,
 ) {
     val palette = LocalReaderPalette.current
+    val tint = when {
+        !enabled -> palette.muted
+        highlight -> palette.accent
+        else -> palette.text
+    }
+    val labelColor = when {
+        !enabled -> palette.muted.copy(alpha = 0.5f)
+        highlight -> palette.accent
+        else -> palette.muted
+    }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         ReaderIconButton(
             kind = kind,
             contentDescription = label,
             onClick = onClick,
             enabled = enabled,
-            tint = if (enabled) palette.text else palette.muted,
+            tint = tint,
             size = 38.dp,
             iconSize = 19.dp,
         )
         Spacer(Modifier.height(3.dp))
         Text(
             text = label,
-            color = if (enabled) palette.muted else palette.muted.copy(alpha = 0.5f),
+            color = labelColor,
             fontSize = 10.sp,
             maxLines = 1,
         )
@@ -591,7 +662,7 @@ private fun ReaderBottomControl(
 }
 
 @Composable
-private fun SheetHeader(title: String, onDismiss: () -> Unit) {
+internal fun SheetHeader(title: String, onDismiss: () -> Unit) {
     val palette = LocalReaderPalette.current
     Row(
         modifier = Modifier
@@ -868,6 +939,17 @@ private fun PagedReader(
             pagerState.scrollToPage(target.coerceIn(0, pages.lastIndex))
         }
         onJumpHandled()
+    }
+
+    // 听书朗读位置变化时翻到对应页，让阅读进度跟随朗读进度。
+    LaunchedEffect(state.ttsJumpKey, pages) {
+        val offset = state.ttsOffset ?: return@LaunchedEffect
+        if (pages.isNotEmpty()) {
+            val target = Paginator.pageForOffset(pages, offset).coerceIn(0, pages.lastIndex)
+            if (target != pagerState.currentPage) {
+                pagerState.scrollToPage(target)
+            }
+        }
     }
 
     Box(

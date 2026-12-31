@@ -489,6 +489,67 @@ enum class ReaderIconKind(val vector: ImageVector) {
             }
         },
     ),
+    Play(
+        build("Play") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(8f, 5f)
+                lineTo(8f, 19f)
+                lineTo(19f, 12f)
+                close()
+            }
+        },
+    ),
+    Pause(
+        build("Pause") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(6f, 19f)
+                lineTo(10f, 19f)
+                lineTo(10f, 5f)
+                lineTo(6f, 5f)
+                close()
+                moveTo(14f, 5f)
+                lineTo(14f, 19f)
+                lineTo(18f, 19f)
+                lineTo(18f, 5f)
+                close()
+            }
+        },
+    ),
+    Stop(
+        build("Stop") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(6f, 6f)
+                lineTo(18f, 6f)
+                lineTo(18f, 18f)
+                lineTo(6f, 18f)
+                close()
+            }
+        },
+    ),
+    Headphones(
+        build("Headphones") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 3f)
+                curveTo(7.03f, 3f, 3f, 7.03f, 3f, 12f)
+                lineTo(3f, 19f)
+                curveTo(3f, 20.66f, 4.34f, 22f, 6f, 22f)
+                lineTo(9f, 22f)
+                lineTo(9f, 14f)
+                lineTo(5f, 14f)
+                lineTo(5f, 12f)
+                curveTo(5f, 8.13f, 8.13f, 5f, 12f, 5f)
+                curveTo(15.87f, 5f, 19f, 8.13f, 19f, 12f)
+                lineTo(19f, 14f)
+                lineTo(15f, 14f)
+                lineTo(15f, 22f)
+                lineTo(18f, 22f)
+                curveTo(19.66f, 22f, 21f, 20.66f, 21f, 19f)
+                lineTo(21f, 12f)
+                curveTo(21f, 7.03f, 16.97f, 3f, 12f, 3f)
+                close()
+            }
+        },
+    ),
 }
 
 private fun build(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =

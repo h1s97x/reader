@@ -62,6 +62,7 @@ import com.zenkit.reader.domain.ReaderSettings
 import com.zenkit.reader.domain.ShelfBook
 import com.zenkit.reader.domain.ShelfSort
 import com.zenkit.reader.domain.online.BookSource
+import com.zenkit.reader.domain.tts.TtsUiState
 import com.zenkit.reader.ui.components.ReaderCard
 import com.zenkit.reader.ui.components.ReaderIcon
 import com.zenkit.reader.ui.components.ReaderIconButton
@@ -136,6 +137,9 @@ fun BookshelfScreen(
     onSetBookGroup: (Long, Long, Boolean) -> Unit,
     onImportFont: () -> Unit,
     onDeleteFont: (Long) -> Unit,
+    ttsState: TtsUiState = TtsUiState(),
+    onPrepareTts: () -> Unit = {},
+    onRetryTts: () -> Unit = {},
 ) {
     val palette = LocalReaderPalette.current
     var sortMenuOpen by remember { mutableStateOf(false) }
@@ -157,6 +161,9 @@ fun BookshelfScreen(
             onSettingsChange = onSettingsChange,
             onImportFont = onImportFont,
             onDeleteFont = onDeleteFont,
+            ttsState = ttsState,
+            onPrepareTts = onPrepareTts,
+            onRetryTts = onRetryTts,
         )
         return
     }
