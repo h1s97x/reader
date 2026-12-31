@@ -6,6 +6,14 @@
 
 详细的人工验收步骤见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)；视觉改版专项步骤见该文件第 10 节，听书专项步骤见第 11 节。
 
+### CI 与覆盖率铺设待 CNB 实跑验证（2027-01-01）
+
+本轮 `.cnb.yml` 与 Kover 门槛已在本地按同等命令验证通过，但未在 CNB 上实际触发流水线，推送后需确认：
+
+- [ ] `main.push`：`build-and-test`（含 `:app:koverXmlReportDebug` 与 `:app:koverVerifyDebug`）在 CNB 干净环境跑通，`sync-to-github` 仍只在 `main.push` 执行并同步成功。
+- [ ] `main.pull_request`：真实 PR 触发 `pull-request-check`，跑通同样的单测 / 构建 / ktlint / 覆盖率检查，作业不引用密钥仓库、不同步 GitHub。
+- [ ] 在 CNB 上确认覆盖率低于 27% 时 `koverVerifyDebug` 失败并阻断流水线（本地已用临时 `minBound(99)` 验证失败输出 `Rule violated: lines covered percentage is 31.067200, but expected minimum is 99`）。
+
 ### M3.6 / TTS 听书待真机 / 模拟器复测（2027-01-01）
 
 M3.6 代码已通过 JVM 单元测试（256 个用例）、`assembleDebug` 与 `ktlintCheck`，本轮未在模拟器 / 真机上运行，系统 `TextToSpeech` 引擎、音频焦点与界面交互需按验收清单第 11 节复测：
@@ -92,6 +100,15 @@ M0 的滚动阅读相关项在 M1 中改由分页模式验收，仍未在真机�
 - [ ] **系统回调路径**：不同厂商 ROM 的文件选择器（SAF）对 `text/*`、`application/epub+zip` 与 `application/octet-stream` 的过滤表现；大文件导入在低内存设备上的表现。
 
 ## 已完成
+
+### CI 与覆盖率铺设（2027-01-01）
+
+- [x] 流水线：`.cnb.yml` 的 `main.push` 作业 `build-and-test` 增加 `:app:koverXmlReportDebug` 与 `:app:koverVerifyDebug`；新增 `main.pull_request` 作业 `pull-request-check`，运行同样的单测 / 构建 / ktlint / 覆盖率检查，不引用密钥、不同步 GitHub；`sync-to-github` 仍只在 `main.push` 执行
+- [x] 覆盖率门槛：`app/build.gradle.kts` 为 debug 变体配置 Kover `verify` 规则 `minBound(27)`（行覆盖率不低于 27%）；先用 `:app:koverXmlReportDebug` 测得当前基线 31.07%（3048 / 9811），留约 4 个百分点余量
+- [x] 门槛有效性：本地把门槛临时调到 99 时 `:app:koverVerifyDebug` 报 `Rule violated: lines covered percentage is 31.067200, but expected minimum is 99` 并失败，恢复 27 后通过
+- [x] 文档：README 新增「CI 与覆盖率」章节，CHANGELOG / 本文件 / `docs/ENGINEERING.md` 同步门禁与最新基线
+- 本轮收尾：`:app:testDebugUnitTest` 共 256 个单测（30 个测试类）全部通过，`:app:assembleDebug` 生成的 debug APK 为 12,704,229 字节（约 12.1 MB，versionCode 7 / versionName 0.0.7），`:app:ktlintCheck` 与 `:app:koverVerifyDebug` 通过
+- 说明：本轮未改业务功能、未新增依赖；流水线尚未在 CNB 上触发，见上方待验证清单
 
 ### M3.6 — TTS 听书（2027-01-01）
 
@@ -186,4 +203,4 @@ M0 的滚动阅读相关项在 M1 中改由分页模式验收，仍未在真机�
 - JVM 单元测试覆盖 `domain/` 纯逻辑（编码探测、章节正则、转码分章索引、章节读取、段落切分与摘录、文件名解析、进度计算、书架排序、书架关键词筛选与分组命名、正文搜索、字体格式识别、EPUB 解析与目录、内容模型样式、分页器、书源 JSON 解析与校验、选择器与正文清洗、响应编码、模板变量与引擎流程、听书分段与播放控制器）与数据层（Room 映射、仓库流程、分组与字体仓库、字体导入、TXT / EPUB 导入器、章节内容加载、设置持久化（含听书语速与音色）、DataStore 异常降级、书源仓库、在线搜索 / 加入书架 / 章节缓存 / 离线缓存服务），共 30 个测试类 256 个用例。
 - 在线书源使用可替换的 HTTP 抓取器接口与假抓取器做 mock 单测，不访问真实网络；`TtsController` 使用 Fake `TtsEngine` 单测，覆盖引擎初始化 / 失败降级 / 重试、播放 / 暂停 / 停止、上一段 / 下一段、语速与音色切换、章节读完回调、音频焦点丢失暂停与过期事件忽略。
 - Compose 界面（含 M3.5 视觉改版与听书界面）、`AndroidTtsEngine`（系统 `TextToSpeech` 封装与音频焦点）、SAF 系统选择器、真实 Room / DataStore 迁移与进程重建恢复没有自动化测试，靠真机验收（见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)）。
-- 每次改动后需重跑 `./gradlew :app:testDebugUnitTest :app:assembleDebug :app:ktlintCheck`。
+- 每次改动后需重跑 `./gradlew :app:testDebugUnitTest :app:assembleDebug :app:ktlintCheck :app:koverXmlReportDebug :app:koverVerifyDebug`。

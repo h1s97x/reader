@@ -2,6 +2,14 @@
 
 本文件记录「阅读」的用户可见变化与重要修复。日期为本机日期，版本号对齐 `gradle.properties`。
 
+## [未发布]
+
+### 工程化
+
+- **持续集成与覆盖率门禁**：`.cnb.yml` 的 `main.push` 作业 `build-and-test` 增加 `:app:koverXmlReportDebug` 与 `:app:koverVerifyDebug`；新增 `main.pull_request` 作业 `pull-request-check`，PR 创建、重新打开或源分支推送时运行同样的单测、debug 构建、ktlint 与覆盖率检查，不引用密钥、不同步 GitHub；`sync-to-github` 仍只在推送 `main` 时执行。
+- **Kover 行覆盖率门槛**：`app/build.gradle.kts` 为 debug 变体配置验证规则，行覆盖率不得低于 27%（`minBound(27)`，当前基线 31.07%，留约 4 个百分点余量），低于门槛时 `koverVerifyDebug` 失败并阻断流水线。
+- **文档**：README 新增「CI 与覆盖率」章节，同步 `docs/ENGINEERING.md` 的 CI 命令、覆盖率门槛与基线数据（30 个测试类 / 256 项单测）；不改变业务功能，不新增运行时依赖。
+
 ## [0.0.6] - 2027-01-01
 
 ### 新增

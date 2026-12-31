@@ -116,6 +116,27 @@
 
 应用依赖同套件的共享设计库 `zenkit-common`（JitPack 坐标 `com.github.h1s97x:common:v0.1.0`，仓库 `https://jitpack.io`），首次解析需要联网。如果本机只有该库的源码目录，可在命令后追加 `-PzenkitCommonPath=<zenkit-common 源码目录>` 以本地工程方式引入（离线可用）。
 
+## CI 与覆盖率
+
+- **持续集成**：CNB 通过 `.cnb.yml` 与 `ci/android.Dockerfile`（JDK 17 + Android SDK 36）运行流水线，并挂载 `gradle:/root/.gradle:copy-on-write` 缓存：
+  - 推送 `main`：`build-and-test` 运行 `:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:ktlintCheck`、`:app:koverXmlReportDebug`、`:app:koverVerifyDebug`；同一推送还会由 `sync-to-github` 同步到 GitHub 同名仓库。
+  - Pull Request 到 `main`：`pull-request-check` 运行同样的测试、构建、ktlint 与覆盖率检查；不引用密钥、不同步 GitHub。
+- **覆盖率**：使用 Kover Gradle 插件 `0.9.11`（Apache-2.0），仅统计 `:app` debug 变体的本地 JVM 单元测试（30 个测试类 / 256 项测试），不包含 `androidTest` / 真机插桩测试；统计范围包含 Compose UI、Room/KSP 生成代码、系统 `TextToSpeech` 封装与 `BuildConfig` 等，未新增运行时依赖。
+- **最低门槛**：`app/build.gradle.kts` 的 Kover 验证规则要求 debug 变体行覆盖率（LINE）不低于 **27%**（`minBound(27)`），低于门槛时 `koverVerifyDebug` 失败并阻断流水线；门槛按当前 31.07% 基线留约 4 个百分点余量设置。
+- **当前基线（2027-01-01，0.0.7）**：行 31.07%（3048 / 9811）、指令 25.82%（21924 / 84925）、分支 31.85%（1546 / 4854）、方法 38.83%（483 / 1244）、类 53.89%（180 / 334）。
+- **本地执行**：
+
+  ```bash
+  # 单测、构建、ktlint 与覆盖率门槛一次跑完
+  ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:ktlintCheck \
+    :app:koverXmlReportDebug :app:koverVerifyDebug
+
+  # 单独生成 HTML / XML 覆盖率报告（会自动运行 debug 单测）
+  ./gradlew :app:koverHtmlReportDebug :app:koverXmlReportDebug
+  ```
+
+  本地首次构建如未发布 JitPack 依赖，可在命令后追加 `-PzenkitCommonPath=<zenkit-common 源码目录>`。覆盖率报告位于 `app/build/reports/kover/htmlDebug/index.html` 与 `app/build/reports/kover/reportDebug.xml`；详细基线见 [docs/ENGINEERING.md](docs/ENGINEERING.md)。
+
 ## 权限与隐私
 
 - 仅声明 `INTERNET` 权限，没有存储权限（导入文件通过系统文件选择器 SAF 临时读取）。联网仅用于用户自行添加并启用的在线书源：搜索、拉取详情 / 目录 / 正文与缓存章节；禁用或删除全部书源后不会发起任何网络请求。应用不内置任何盗版或破解书源，内置示例书源（Project Gutenberg 公版站点）仅作规则演示，书源规则与所访问内容由用户自行负责。
