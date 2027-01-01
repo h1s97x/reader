@@ -6,10 +6,15 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.zenkit.reader.domain.BookReaderOverrides
+import com.zenkit.reader.domain.BookReaderOverridesCodec
+import com.zenkit.reader.domain.PageTurnAnimation
 import com.zenkit.reader.domain.ReaderBackground
+import com.zenkit.reader.domain.ReaderDimming
 import com.zenkit.reader.domain.ReaderFontFamily
 import com.zenkit.reader.domain.ReaderFontSize
 import com.zenkit.reader.domain.ReaderLineSpacing
@@ -26,6 +31,10 @@ import kotlinx.coroutines.flow.map
 import java.io.IOException
 
 val Context.readerSettingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "reader_settings")
+
+private const val BOOK_OVERRIDES_PREFIX = "book_overrides_"
+
+private fun bookOverridesKey(bookId: Long) = stringPreferencesKey("$BOOK_OVERRIDES_PREFIX$bookId")
 
 /** 阅读与书架设置（DataStore Preferences）：主题、排版、背景、书架排序、听书语速与音色，修改后立即生效并持久化。 */
 class SettingsStore(
@@ -86,6 +95,55 @@ class SettingsStore(
             } else {
                 prefs.remove(KEY_TTS_VOICE)
             }
+            prefs[KEY_BRIGHTNESS] = ReaderDimming.normalize(settings.brightness)
+            prefs[KEY_PAGE_TURN_ANIMATION] = settings.pageTurnAnimation.name
+            prefs[KEY_VOLUME_KEY_PAGING] = settings.volumeKeyPaging
+        }
+    }
+
+    /** 观察某本书的独立阅读设置；null 表示该书跟随全局设置。 */
+    fun observeBookOverrides(bookId: Long): Flow<BookReaderOverrides?> = dataStore.data
+        .catch { e ->
+            if (e is IOException) emit(emptyPreferences()) else throw e
+        }
+        .map { prefs -> BookReaderOverridesCodec.decode(prefs[bookOverridesKey(bookId)]) }
+
+    suspend fun readBookOverrides(bookId: Long): BookReaderOverrides? = observeBookOverrides(bookId).first()
+
+    suspend fun saveBookOverrides(bookId: Long, overrides: BookReaderOverrides) {
+        dataStore.edit { it[bookOverridesKey(bookId)] = BookReaderOverridesCodec.encode(overrides) }
+    }
+
+    suspend fun clearBookOverrides(bookId: Long) {
+        dataStore.edit { it.remove(bookOverridesKey(bookId)) }
+    }
+
+    /** 导出全部按书设置（备份用）：key 为本地书籍 id。 */
+    suspend fun exportBookOverrides(): Map<Long, BookReaderOverrides> = dataStore.data
+        .catch { e ->
+            if (e is IOException) emit(emptyPreferences()) else throw e
+        }
+        .map { prefs ->
+            prefs.asMap().entries.mapNotNull { (key, value) ->
+                val name = key.name
+                if (!name.startsWith(BOOK_OVERRIDES_PREFIX)) return@mapNotNull null
+                val bookId = name.removePrefix(BOOK_OVERRIDES_PREFIX).toLongOrNull()
+                    ?: return@mapNotNull null
+                val overrides = BookReaderOverridesCodec.decode(value as? String)
+                    ?: return@mapNotNull null
+                bookId to overrides
+            }.toMap()
+        }
+        .first()
+
+    /** 用给定映射整体替换本机的按书设置（恢复备份时使用）。 */
+    suspend fun replaceBookOverrides(overrides: Map<Long, BookReaderOverrides>) {
+        dataStore.edit { prefs ->
+            val stale = prefs.asMap().keys.filter { it.name.startsWith(BOOK_OVERRIDES_PREFIX) }
+            stale.forEach { prefs.remove(it) }
+            overrides.forEach { (bookId, value) ->
+                prefs[bookOverridesKey(bookId)] = BookReaderOverridesCodec.encode(value)
+            }
         }
     }
 
@@ -102,6 +160,9 @@ class SettingsStore(
         customFontId = prefs[KEY_CUSTOM_FONT_ID]?.takeIf { it > 0L },
         ttsSpeed = enumOrDefault(prefs[KEY_TTS_SPEED], TtsSpeed.NORMAL),
         ttsVoice = prefs[KEY_TTS_VOICE]?.takeIf { it.isNotBlank() },
+        brightness = ReaderDimming.normalize(prefs[KEY_BRIGHTNESS] ?: 1f),
+        pageTurnAnimation = enumOrDefault(prefs[KEY_PAGE_TURN_ANIMATION], PageTurnAnimation.SLIDE),
+        volumeKeyPaging = prefs[KEY_VOLUME_KEY_PAGING] ?: false,
     )
 
     private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, default: T): T =
@@ -121,5 +182,8 @@ class SettingsStore(
         val KEY_DEMO_SOURCE_SEEDED = booleanPreferencesKey("demo_source_seeded")
         val KEY_TTS_SPEED = stringPreferencesKey("tts_speed")
         val KEY_TTS_VOICE = stringPreferencesKey("tts_voice")
+        val KEY_BRIGHTNESS = floatPreferencesKey("brightness")
+        val KEY_PAGE_TURN_ANIMATION = stringPreferencesKey("page_turn_animation")
+        val KEY_VOLUME_KEY_PAGING = booleanPreferencesKey("volume_key_paging")
     }
 }

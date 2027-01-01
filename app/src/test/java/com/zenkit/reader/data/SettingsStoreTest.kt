@@ -1,10 +1,14 @@
 package com.zenkit.reader.data
 
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.zenkit.reader.domain.BookReaderOverrides
+import com.zenkit.reader.domain.PageTurnAnimation
 import com.zenkit.reader.domain.ReaderBackground
+import com.zenkit.reader.domain.ReaderDimming
 import com.zenkit.reader.domain.ReaderFontFamily
 import com.zenkit.reader.domain.ReaderFontSize
 import com.zenkit.reader.domain.ReaderLineSpacing
@@ -19,6 +23,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 
 class SettingsStoreTest {
     @Test
@@ -138,5 +143,75 @@ class SettingsStoreTest {
     fun readFailureFallsBackToDefaults() = runTest {
         val store = SettingsStore(FailingPreferencesDataStore())
         assertEquals(ReaderSettings(), store.settings.first())
+    }
+
+    @Test
+    fun savePersistsBrightnessPageTurnAnimationAndVolumeKeyPaging() = runTest {
+        val store = SettingsStore(FakePreferencesDataStore())
+        val custom = ReaderSettings(
+            brightness = 0.6f,
+            pageTurnAnimation = PageTurnAnimation.FADE,
+            volumeKeyPaging = true,
+        )
+        store.save(custom)
+        val settings = store.settings.first()
+        assertEquals(0.6f, settings.brightness, 0.0001f)
+        assertEquals(PageTurnAnimation.FADE, settings.pageTurnAnimation)
+        assertEquals(true, settings.volumeKeyPaging)
+
+        store.save(custom.copy(brightness = 0.01f))
+        assertEquals(ReaderDimming.MIN_BRIGHTNESS, store.settings.first().brightness, 0.0001f)
+        store.save(custom.copy(brightness = 9f, pageTurnAnimation = PageTurnAnimation.NONE, volumeKeyPaging = false))
+        val updated = store.settings.first()
+        assertEquals(ReaderDimming.MAX_BRIGHTNESS, updated.brightness, 0.0001f)
+        assertEquals(PageTurnAnimation.NONE, updated.pageTurnAnimation)
+        assertEquals(false, updated.volumeKeyPaging)
+    }
+
+    @Test
+    fun invalidStoredBrightnessAndAnimationFallBack() = runTest {
+        val prefs = preferencesOf(
+            floatPreferencesKey("brightness") to 0.001f,
+            stringPreferencesKey("page_turn_animation") to "CURL",
+            booleanPreferencesKey("volume_key_paging") to true,
+        )
+        val store = SettingsStore(FakePreferencesDataStore(prefs))
+        val settings = store.settings.first()
+        assertEquals(ReaderDimming.MIN_BRIGHTNESS, settings.brightness, 0.0001f)
+        assertEquals(PageTurnAnimation.SLIDE, settings.pageTurnAnimation)
+        assertEquals(true, settings.volumeKeyPaging)
+    }
+
+    @Test
+    fun bookOverridesSaveObserveClearAndExport() = runTest {
+        val store = SettingsStore(FakePreferencesDataStore())
+        assertNull(store.readBookOverrides(1L))
+        val first = BookReaderOverrides.fromSettings(ReaderSettings()).copy(brightness = 0.5f)
+        val second = BookReaderOverrides.fromSettings(ReaderSettings()).copy(brightness = 0.8f)
+        store.saveBookOverrides(1L, first)
+        store.saveBookOverrides(2L, second)
+        assertEquals(first, store.observeBookOverrides(1L).first())
+        assertEquals(mapOf(1L to first, 2L to second), store.exportBookOverrides())
+
+        store.clearBookOverrides(1L)
+        assertNull(store.readBookOverrides(1L))
+        assertEquals(mapOf(2L to second), store.exportBookOverrides())
+    }
+
+    @Test
+    fun replaceBookOverridesRemovesStaleAndMalformedEntriesAreIgnored() = runTest {
+        val prefs = preferencesOf(
+            stringPreferencesKey("book_overrides_1") to "{broken",
+            stringPreferencesKey("book_overrides_x") to "whatever",
+            stringPreferencesKey("book_overrides_2") to "",
+        )
+        val store = SettingsStore(FakePreferencesDataStore(prefs))
+        assertEquals(emptyMap(), store.exportBookOverrides())
+
+        val replacement = BookReaderOverrides.fromSettings(ReaderSettings()).copy(brightness = 0.7f)
+        store.saveBookOverrides(5L, BookReaderOverrides.fromSettings(ReaderSettings()))
+        store.replaceBookOverrides(mapOf(3L to replacement))
+        assertEquals(mapOf(3L to replacement), store.exportBookOverrides())
+        assertNull(store.readBookOverrides(5L))
     }
 }

@@ -32,7 +32,9 @@ import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zenkit.reader.domain.CustomFont
+import com.zenkit.reader.domain.PageTurnAnimation
 import com.zenkit.reader.domain.ReaderBackground
+import com.zenkit.reader.domain.ReaderDimming
 import com.zenkit.reader.domain.ReaderFontFamily
 import com.zenkit.reader.domain.ReaderFontSize
 import com.zenkit.reader.domain.ReaderLineSpacing
@@ -57,13 +59,47 @@ fun ReaderSettingsContent(
     onImportFont: () -> Unit = {},
     onDeleteFont: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
+    /** 阅读页内使用：若本书存在独立覆盖，在顶部提示并提供恢复全局设置入口。 */
+    bookOverridden: Boolean = false,
+    onResetOverrides: (() -> Unit)? = null,
+    /** 阅读页内修改主题/书架排序等全局项时的落盘入口；为空时与 [onSettingsChange] 相同。 */
+    onGlobalSettingsChange: ((ReaderSettings) -> Unit)? = null,
 ) {
     val palette = LocalReaderPalette.current
     var pendingDeleteFont by remember { mutableStateOf<CustomFont?>(null) }
+    val globalChange = onGlobalSettingsChange ?: onSettingsChange
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        if (bookOverridden && onResetOverrides != null) {
+            ReaderCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "正在使用本书专属阅读设置",
+                            color = palette.text,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "排版、背景、亮度与翻页设置只对当前这本书生效，不影响其他书",
+                            color = palette.muted,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(
+                        onClick = onResetOverrides,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text("恢复全局设置", color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
         ReaderCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
             SectionHeader(title = "主题与背景", subtitle = "浅色与深色使用同一套层次与对比规则")
             Spacer(Modifier.height(12.dp))
@@ -76,7 +112,7 @@ fun ReaderSettingsContent(
                     ReaderOptionChip(
                         label = mode.label,
                         selected = settings.themeMode == mode,
-                        onClick = { onSettingsChange(settings.copy(themeMode = mode)) },
+                        onClick = { globalChange(settings.copy(themeMode = mode)) },
                     )
                 }
             }
@@ -272,6 +308,86 @@ fun ReaderSettingsContent(
             }
         }
 
+        ReaderCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
+            SectionHeader(title = "翻页与亮度", subtitle = "亮度通过页面遮罩实现，不改系统屏幕亮度")
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "阅读亮度",
+                    color = palette.text,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f),
+                )
+                TagPill(
+                    text = "${ReaderDimming.percent(settings.brightness)}%",
+                    container = palette.accentSoft,
+                    content = palette.onAccentSoft,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            ReaderSlider(
+                value = ReaderDimming.normalize(settings.brightness),
+                onValueChange = { value ->
+                    onSettingsChange(settings.copy(brightness = ReaderDimming.normalize(value)))
+                },
+                valueRange = ReaderDimming.MIN_BRIGHTNESS..ReaderDimming.MAX_BRIGHTNESS,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(10.dp))
+            FieldLabel("翻页动画")
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PageTurnAnimation.entries.forEach { animation ->
+                    ReaderOptionChip(
+                        label = animation.label,
+                        selected = settings.pageTurnAnimation == animation,
+                        onClick = { onSettingsChange(settings.copy(pageTurnAnimation = animation)) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "点按翻页与音量键翻页使用所选动画；手势滑动始终保持跟手拖动。",
+                color = palette.muted,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "音量键翻页",
+                        color = palette.text,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = "开启后阅读页按音量上/下键翻到上一页/下一页，页边界自动切章；关闭时仍调节系统音量",
+                        color = palette.muted,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                ReaderSwitch(
+                    checked = settings.volumeKeyPaging,
+                    onCheckedChange = { enabled ->
+                        onSettingsChange(settings.copy(volumeKeyPaging = enabled))
+                    },
+                )
+            }
+        }
+
         if (showShelfSort) {
             ReaderCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
                 SectionHeader(title = "书架排序", subtitle = "仅影响书架上书籍的排列顺序")
@@ -284,7 +400,7 @@ fun ReaderSettingsContent(
                         ReaderOptionChip(
                             label = sort.label,
                             selected = settings.shelfSort == sort,
-                            onClick = { onSettingsChange(settings.copy(shelfSort = sort)) },
+                            onClick = { globalChange(settings.copy(shelfSort = sort)) },
                         )
                     }
                 }

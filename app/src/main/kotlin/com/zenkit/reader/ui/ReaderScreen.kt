@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -70,6 +71,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -102,6 +104,8 @@ import com.zenkit.reader.domain.Bookmark
 import com.zenkit.reader.domain.BookmarkNotes
 import com.zenkit.reader.domain.Chapter
 import com.zenkit.reader.domain.CustomFont
+import com.zenkit.reader.domain.PageTurnAnimation
+import com.zenkit.reader.domain.ReaderDimming
 import com.zenkit.reader.domain.ReaderFontFamily
 import com.zenkit.reader.domain.ReaderSettings
 import com.zenkit.reader.domain.content.BlockAlign
@@ -133,6 +137,8 @@ import com.zenkit.reader.ui.theme.ReaderShapes
 import com.zenkit.reader.ui.theme.ReaderSpacing
 import com.zenkit.reader.ui.theme.readerPaperColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -160,6 +166,10 @@ fun ReaderScreen(
     onImportFont: () -> Unit = {},
     onDeleteFont: (Long) -> Unit = {},
     fontPathResolver: (CustomFont) -> String = { "" },
+    hasBookOverrides: Boolean = false,
+    onResetReaderSettings: () -> Unit = {},
+    onGlobalSettingsChange: ((ReaderSettings) -> Unit)? = null,
+    pageSteps: Flow<Int> = emptyFlow(),
     searchState: BookSearchUiState = BookSearchUiState(),
     onOpenSearch: () -> Unit = {},
     onCloseSearch: () -> Unit = {},
@@ -245,9 +255,20 @@ fun ReaderScreen(
                         onPrevChapter = onPrevChapter,
                         onNextChapter = onNextChapter,
                         onToggleControls = { controlsVisible = !controlsVisible },
+                        pageSteps = pageSteps,
                     )
                 }
             }
+        }
+
+        // 应用内亮度：仅通过半透明黑色遮罩压暗阅读区，不修改系统屏幕亮度，也不拦截触摸事件。
+        val scrimAlpha = ReaderDimming.scrimAlpha(settings.brightness)
+        if (scrimAlpha > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = scrimAlpha)),
+            )
         }
 
         AnimatedVisibility(
@@ -341,7 +362,7 @@ fun ReaderScreen(
             onPrev = onPrevTtsSegment,
             onNext = onNextTtsSegment,
             onRetry = onRetryTts,
-            onSettingsChange = onSettingsChange,
+            onSettingsChange = onGlobalSettingsChange ?: onSettingsChange,
         )
     }
 
@@ -364,6 +385,9 @@ fun ReaderScreen(
                     importingFont = importingFont,
                     onImportFont = onImportFont,
                     onDeleteFont = onDeleteFont,
+                    bookOverridden = hasBookOverrides,
+                    onResetOverrides = onResetReaderSettings,
+                    onGlobalSettingsChange = onGlobalSettingsChange ?: onSettingsChange,
                 )
             }
         }
@@ -728,6 +752,7 @@ private fun ReaderContent(
     onPrevChapter: () -> Unit,
     onNextChapter: () -> Unit,
     onToggleControls: () -> Unit,
+    pageSteps: Flow<Int>,
 ) {
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
@@ -837,6 +862,8 @@ private fun ReaderContent(
                                 onPrevChapter = onPrevChapter,
                                 onNextChapter = onNextChapter,
                                 onToggleControls = onToggleControls,
+                                pageTurnAnimation = settings.pageTurnAnimation,
+                                pageSteps = pageSteps,
                             )
                         }
                     }
@@ -921,10 +948,42 @@ private fun PagedReader(
     onPrevChapter: () -> Unit,
     onNextChapter: () -> Unit,
     onToggleControls: () -> Unit,
+    pageTurnAnimation: PageTurnAnimation,
+    pageSteps: Flow<Int>,
 ) {
     val scope = rememberCoroutineScope()
     val initialPage = Paginator.pageForOffset(pages, state.currentCharOffset).coerceIn(0, pages.lastIndex)
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { pages.size })
+    // 仅「淡入淡出」模式使用整页透明度动画：先淡出到纸面背景，跳页后再淡入。
+    val pageAlpha = remember { Animatable(1f) }
+
+    suspend fun turnPage(target: Int) {
+        if (pages.isEmpty()) return
+        val clamped = target.coerceIn(0, pages.lastIndex)
+        if (clamped == pagerState.currentPage) return
+        when (pageTurnAnimation) {
+            PageTurnAnimation.NONE -> pagerState.scrollToPage(clamped)
+            PageTurnAnimation.SLIDE -> pagerState.animateScrollToPage(clamped)
+            PageTurnAnimation.FADE -> {
+                pageAlpha.animateTo(0f, tween(120))
+                pagerState.scrollToPage(clamped)
+                pageAlpha.animateTo(1f, tween(180))
+            }
+        }
+    }
+
+    // 音量键翻页：方向 +1 为下一页（到页尾自动切下一章），-1 为上一页（到页首自动切上一章）。
+    LaunchedEffect(pageSteps, pages, pageTurnAnimation) {
+        pageSteps.collect { direction ->
+            if (direction == 0 || pages.isEmpty()) return@collect
+            val index = pagerState.currentPage
+            if (direction > 0) {
+                if (index < pages.lastIndex) turnPage(index + 1) else onNextChapter()
+            } else {
+                if (index > 0) turnPage(index - 1) else onPrevChapter()
+            }
+        }
+    }
 
     LaunchedEffect(pagerState, pages) {
         snapshotFlow { pagerState.currentPage }.collect { index ->
@@ -955,14 +1014,14 @@ private fun PagedReader(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(pagerState, pages.size, onPrevChapter, onNextChapter, onToggleControls) {
+            .pointerInput(pagerState, pages.size, pageTurnAnimation, onPrevChapter, onNextChapter, onToggleControls) {
                 detectTapGestures { offset ->
                     val width = size.width.toFloat()
                     when {
                         offset.x < width * 0.3f -> {
                             val index = pagerState.currentPage
                             if (index > 0) {
-                                scope.launch { pagerState.animateScrollToPage(index - 1) }
+                                scope.launch { turnPage(index - 1) }
                             } else {
                                 onPrevChapter()
                             }
@@ -970,7 +1029,7 @@ private fun PagedReader(
                         offset.x > width * 0.7f -> {
                             val index = pagerState.currentPage
                             if (index < pages.lastIndex) {
-                                scope.launch { pagerState.animateScrollToPage(index + 1) }
+                                scope.launch { turnPage(index + 1) }
                             } else {
                                 onNextChapter()
                             }
@@ -982,7 +1041,9 @@ private fun PagedReader(
     ) {
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = pageAlpha.value },
             beyondViewportPageCount = 1,
             key = { it },
         ) { pageIndex ->
