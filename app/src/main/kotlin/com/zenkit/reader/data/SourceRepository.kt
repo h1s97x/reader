@@ -13,9 +13,21 @@ sealed interface SourceSaveOutcome {
     data class Failure(val message: String) : SourceSaveOutcome
 }
 
+/** 库中已保存但无法解析的书源：不再静默隐藏，向用户展示可读原因并允许删除。 */
+data class SourceIssue(
+    val sourceId: Long,
+    val sourceKey: String,
+    val name: String,
+    val message: String,
+    val updatedAt: Long,
+)
+
 /** 书源管理入口：导入校验、编辑、启停与删除。 */
 interface SourceRepository {
     fun observeSources(): Flow<List<BookSource>>
+
+    /** 观察库中数据损坏、无法参与搜索的书源及其原因。 */
+    fun observeIssues(): Flow<List<SourceIssue>>
 
     suspend fun getSource(sourceId: Long): BookSource?
 
@@ -41,6 +53,21 @@ class RoomSourceRepository(
 ) : SourceRepository {
     override fun observeSources(): Flow<List<BookSource>> =
         sourceDao.observeSources().map { list -> list.mapNotNull { it.toDomain() } }
+
+    override fun observeIssues(): Flow<List<SourceIssue>> = sourceDao.observeSources().map { list ->
+        list.mapNotNull { entity ->
+            when (val outcome = BookSourceParser.parse(entity.definitionJson)) {
+                is SourceParseOutcome.Failure -> SourceIssue(
+                    sourceId = entity.id,
+                    sourceKey = entity.sourceKey,
+                    name = entity.name.ifBlank { entity.sourceKey },
+                    message = outcome.message,
+                    updatedAt = entity.updatedAt,
+                )
+                is SourceParseOutcome.Success -> null
+            }
+        }
+    }
 
     override suspend fun getSource(sourceId: Long): BookSource? = sourceDao.getSource(sourceId)?.toDomain()
 

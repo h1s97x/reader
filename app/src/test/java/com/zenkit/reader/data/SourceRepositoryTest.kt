@@ -137,4 +137,33 @@ class SourceRepositoryTest {
         assertEquals(definition, reparsed)
         assertEquals(true, reparsed.detail != null)
     }
+
+    @Test
+    fun observeIssuesReportsCorruptSourceWithReadableReason() = runTest {
+        val (repository, dao) = repo()
+        repository.importSource(minimalJson())
+        dao.insert(
+            BookSourceEntity(
+                sourceKey = "broken-src",
+                name = "",
+                description = "",
+                baseUrl = "",
+                definitionJson = "{oops",
+                enabled = true,
+                builtInDemo = false,
+                createdAt = 500L,
+                updatedAt = 600L,
+            ),
+        )
+        val issues = repository.observeIssues().first()
+        assertEquals(1, issues.size)
+        val issue = issues.single()
+        assertEquals("broken-src", issue.sourceKey)
+        assertEquals("broken-src", issue.name)
+        assertEquals(600L, issue.updatedAt)
+        assertTrue(issue.sourceId > 0L)
+        assertTrue(issue.message.contains("解析"))
+        // 损坏书源不进入正常书源列表，也不会被静默隐藏。
+        assertEquals(listOf("test-src"), repository.observeSources().first().map { it.definition.sourceKey })
+    }
 }
