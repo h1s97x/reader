@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zenkit.reader.data.SourceIssue
 import com.zenkit.reader.data.SourceSaveOutcome
 import com.zenkit.reader.domain.online.BookSource
 import com.zenkit.reader.domain.online.BookSourceParser
@@ -111,6 +112,8 @@ fun OnlineSearchScreen(
     onUpdateSource: (Long, String, (SourceSaveOutcome) -> Unit) -> Unit,
     onSetSourceEnabled: (Long, Boolean) -> Unit,
     onDeleteSource: (Long) -> Unit,
+    sourceIssues: List<SourceIssue> = emptyList(),
+    onRestoreDemoSource: () -> Unit = {},
 ) {
     val palette = LocalReaderPalette.current
     val context = LocalContext.current
@@ -369,27 +372,78 @@ fun OnlineSearchScreen(
                             ReaderIcon(ReaderIconKind.Globe, contentDescription = null, tint = palette.onOnlineSoft, size = 40.dp)
                         }
                         Spacer(Modifier.height(18.dp))
-                        Text(
-                            text = "从你启用的书源中搜索",
-                            color = palette.text,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "输入书名或作者，一次检索全部已启用书源；\n结果加入书架后可按需缓存整本离线阅读。",
-                            color = palette.muted,
-                            fontSize = 13.sp,
-                            lineHeight = 20.sp,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TagPill(
-                                text = "已启用 ${sources.count { it.enabled }} 个书源",
-                                container = palette.surfaceAlt,
-                                content = palette.text,
+                        if (sources.isEmpty()) {
+                            Text(
+                                text = "还没有书源",
+                                color = palette.text,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
                             )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "导入自研 JSON 书源后才能在线搜索；\n也可以先恢复内置示例书源，体验搜索流程。",
+                                color = palette.muted,
+                                fontSize = 13.sp,
+                                lineHeight = 20.sp,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(ReaderShapes.Pill)
+                                        .background(palette.accentSoft)
+                                        .clickable(role = Role.Button) {
+                                            sourceFeedback = null
+                                            pendingDeleteId = null
+                                            showSources = true
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    ReaderIcon(
+                                        kind = ReaderIconKind.Plus,
+                                        contentDescription = null,
+                                        tint = palette.onAccentSoft,
+                                        size = 15.dp,
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("导入书源", color = palette.onAccentSoft, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(ReaderShapes.Pill)
+                                        .background(palette.surfaceAlt)
+                                        .clickable(role = Role.Button, onClick = onRestoreDemoSource)
+                                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("恢复示例书源", color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "从你启用的书源中搜索",
+                                color = palette.text,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "输入书名或作者，一次检索全部已启用书源；\n结果加入书架后可按需缓存整本离线阅读。",
+                                color = palette.muted,
+                                fontSize = 13.sp,
+                                lineHeight = 20.sp,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TagPill(
+                                    text = "已启用 ${sources.count { it.enabled }} 个书源",
+                                    container = palette.surfaceAlt,
+                                    content = palette.text,
+                                )
+                            }
                         }
                     }
                 }
@@ -440,6 +494,8 @@ fun OnlineSearchScreen(
                 onDeleteSource(id)
             },
             onSetEnabled = onSetSourceEnabled,
+            sourceIssues = sourceIssues,
+            onRestoreDemoSource = onRestoreDemoSource,
         )
     }
 
@@ -582,6 +638,8 @@ private fun SourceManageDialog(
     onEdit: (BookSource) -> Unit,
     onDelete: (Long) -> Unit,
     onSetEnabled: (Long, Boolean) -> Unit,
+    sourceIssues: List<SourceIssue>,
+    onRestoreDemoSource: () -> Unit,
 ) {
     val palette = LocalReaderPalette.current
     ReaderBottomSheet(onDismissRequest = onDismiss) {
@@ -658,6 +716,18 @@ private fun SourceManageDialog(
                     Text("从文件导入", color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .clip(ReaderShapes.Pill)
+                        .background(palette.surfaceAlt)
+                        .clickable(role = Role.Button, onClick = onRestoreDemoSource)
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("恢复示例书源", color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+            }
             feedback?.let { message ->
                 Text(
                     text = message,
@@ -666,13 +736,48 @@ private fun SourceManageDialog(
                     lineHeight = 17.sp,
                 )
             }
+            if (sourceIssues.isNotEmpty()) {
+                ReaderCard(
+                    color = palette.surfaceAlt,
+                    contentPadding = PaddingValues(12.dp),
+                ) {
+                    Text(
+                        text = "以下书源无法解析，已跳过且不会参与搜索：",
+                        color = palette.danger,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    sourceIssues.forEach { issue ->
+                        Text(
+                            text = "· ${issue.name}（${issue.sourceKey}）：${issue.message}",
+                            color = palette.danger,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                }
+            }
             if (sources.isEmpty()) {
-                Text(
-                    text = "还没有书源，可通过上方按钮导入自研 JSON 书源。",
-                    color = palette.muted,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(vertical = 12.dp),
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "还没有书源",
+                        color = palette.text,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "可通过上方「粘贴 JSON 导入」「从文件导入」添加自研书源，或点「恢复示例书源」恢复内置的公版站点示例书源。",
+                        color = palette.muted,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
+                }
             }
             sources.forEach { source ->
                 SourceManageItem(

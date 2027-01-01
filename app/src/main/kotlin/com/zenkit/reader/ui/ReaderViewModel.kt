@@ -7,6 +7,8 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.zenkit.reader.data.BackupImportOutcome
+import com.zenkit.reader.data.BackupManager
 import com.zenkit.reader.data.BookImporter
 import com.zenkit.reader.data.BookRepository
 import com.zenkit.reader.data.ChapterContentLoader
@@ -20,11 +22,13 @@ import com.zenkit.reader.data.LoadedChapter
 import com.zenkit.reader.data.OnlineAddOutcome
 import com.zenkit.reader.data.OnlineLibraryService
 import com.zenkit.reader.data.SettingsStore
+import com.zenkit.reader.data.SourceIssue
 import com.zenkit.reader.data.SourceRepository
 import com.zenkit.reader.data.SourceSaveOutcome
 import com.zenkit.reader.domain.Book
 import com.zenkit.reader.domain.BookFormat
 import com.zenkit.reader.domain.BookGroup
+import com.zenkit.reader.domain.BookReaderOverrides
 import com.zenkit.reader.domain.Bookmark
 import com.zenkit.reader.domain.BookmarkNotes
 import com.zenkit.reader.domain.Chapter
@@ -42,6 +46,7 @@ import com.zenkit.reader.domain.content.ChapterContent
 import com.zenkit.reader.domain.content.ContentOutline
 import com.zenkit.reader.domain.online.BookSource
 import com.zenkit.reader.domain.online.CacheResult
+import com.zenkit.reader.domain.online.DemoBookSource
 import com.zenkit.reader.domain.online.OnlineSearchItem
 import com.zenkit.reader.domain.online.OnlineSourceError
 import com.zenkit.reader.domain.online.SourceException
@@ -68,6 +73,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -200,11 +206,17 @@ class ReaderViewModel(
     private val sourceRepository: SourceRepository,
     private val onlineLibrary: OnlineLibraryService,
     private val ttsEngineFactory: () -> TtsEngine,
+    private val backupManager: BackupManager,
     private val savedStateHandle: SavedStateHandle,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
     private val importing = MutableStateFlow(false)
+    private val _importProgress = MutableStateFlow<Float?>(null)
+
+    /** 导入中的进度（0..1）；未导入时为 null。 */
+    val importProgress: StateFlow<Float?> = _importProgress.asStateFlow()
+
     private val _readerState = MutableStateFlow<ReaderUiState>(ReaderUiState.Closed)
     val readerState: StateFlow<ReaderUiState> = _readerState.asStateFlow()
 
@@ -213,6 +225,26 @@ class ReaderViewModel(
 
     val sources: StateFlow<List<BookSource>> = sourceRepository.observeSources()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** 库中数据损坏、无法参与搜索的书源及原因。 */
+    val sourceIssues: StateFlow<List<SourceIssue>> = sourceRepository.observeIssues()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** 当前打开书籍的独立阅读设置覆盖；null 表示跟随全局设置。 */
+    private val openOverrides = MutableStateFlow<BookReaderOverrides?>(null)
+
+    /** 当前阅读页实际生效的设置：全局设置叠加本书覆盖。 */
+    val readerSettings: StateFlow<ReaderSettings> = combine(settingsStore.settings, openOverrides) { base, overrides ->
+        overrides?.applyTo(base) ?: base
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, ReaderSettings())
+
+    val hasOpenBookOverrides: StateFlow<Boolean> = openOverrides.map { it != null }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    private val _pageSteps = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+
+    /** 音量键翻页请求：+1 下一页，-1 上一页。 */
+    val pageSteps: SharedFlow<Int> = _pageSteps.asSharedFlow()
 
     private val _cacheState = MutableStateFlow(CacheUiState())
     val cacheState: StateFlow<CacheUiState> = _cacheState.asStateFlow()
@@ -316,13 +348,25 @@ class ReaderViewModel(
 
     // ---- 书架 ----
 
-    fun importBook(displayName: String, openInput: () -> InputStream?) {
+    fun importBook(
+        displayName: String,
+        totalBytes: Long? = null,
+        openInput: () -> InputStream?,
+    ) {
         if (importing.value) return
         importing.value = true
+        _importProgress.value = 0f
         viewModelScope.launch {
-            val outcome = runCatching { importer.import(displayName, openInput) }
-                .getOrElse { error -> ImportOutcome.Failure("导入失败：${error.message ?: "未知错误"}") }
+            val outcome = runCatching {
+                importer.import(
+                    displayName = displayName,
+                    totalBytes = totalBytes,
+                    onProgress = { progress -> _importProgress.value = progress },
+                    openInput = openInput,
+                )
+            }.getOrElse { error -> ImportOutcome.Failure("导入失败：${error.message ?: "未知错误"}") }
             importing.value = false
+            _importProgress.value = null
             when (outcome) {
                 is ImportOutcome.Success ->
                     emitMessage("已导入《${outcome.title}》：${outcome.chapterCount} 章 · ${outcome.encoding}")
@@ -331,10 +375,18 @@ class ReaderViewModel(
         }
     }
 
+    /** 导入内置示例书（书架空态「看示例」入口），与本地导入走同一套分章与入库流程。 */
+    fun importSampleBook(openInput: () -> InputStream?) {
+        importBook(SAMPLE_BOOK_NAME, totalBytes = null, openInput = openInput)
+    }
+
     fun deleteBook(bookId: Long) {
         viewModelScope.launch {
             runCatching { repository.deleteBook(bookId) }
-                .onSuccess { emitMessage("已删除") }
+                .onSuccess {
+                    runCatching { settingsStore.clearBookOverrides(bookId) }
+                    emitMessage("已删除")
+                }
                 .onFailure { emitMessage("删除失败：${it.message ?: "未知错误"}") }
         }
     }
@@ -354,6 +406,96 @@ class ReaderViewModel(
     /** 保存整套排版 / 主题 / 排序设置，阅读页与书架即时生效。 */
     fun updateSettings(settings: ReaderSettings) {
         viewModelScope.launch { runCatching { settingsStore.save(settings) } }
+    }
+
+    /** 只更新全局听书语速/音色，避免阅读页内按书覆盖的排版设置被写回全局。 */
+    fun updateTtsSettings(settings: ReaderSettings) {
+        updateGlobalPreferences(settings)
+    }
+
+    /**
+     * 阅读页内修改主题、书架排序或听书参数时只回写这些全局项；
+     * 排版/背景/亮度等按书覆盖字段保持不变，不会污染全局设置。
+     */
+    fun updateGlobalPreferences(settings: ReaderSettings) {
+        viewModelScope.launch {
+            val current = currentSettings()
+            runCatching {
+                settingsStore.save(
+                    current.copy(
+                        themeMode = settings.themeMode,
+                        shelfSort = settings.shelfSort,
+                        ttsSpeed = settings.ttsSpeed,
+                        ttsVoice = settings.ttsVoice,
+                    ),
+                )
+            }
+        }
+    }
+
+    /** 阅读页内修改排版/背景/亮度/翻页方式：只保存为本书的独立覆盖，不影响全局设置。 */
+    fun updateReaderSettings(settings: ReaderSettings) {
+        val state = _readerState.value as? ReaderUiState.Open ?: return
+        val overrides = BookReaderOverrides.fromSettings(settings)
+        openOverrides.value = overrides
+        viewModelScope.launch {
+            runCatching { settingsStore.saveBookOverrides(state.book.id, overrides) }
+                .onFailure { emitMessage("保存本书设置失败：${it.message ?: "未知错误"}") }
+        }
+    }
+
+    /** 清除当前书籍的独立覆盖，恢复跟随全局设置。 */
+    fun resetReaderSettings() {
+        val state = _readerState.value as? ReaderUiState.Open ?: return
+        openOverrides.value = null
+        viewModelScope.launch {
+            runCatching { settingsStore.clearBookOverrides(state.book.id) }
+                .onSuccess { emitMessage("已恢复全局阅读设置") }
+                .onFailure { emitMessage("恢复全局设置失败：${it.message ?: "未知错误"}") }
+        }
+    }
+
+    /** 音量键翻页：仅阅读页打开且已启用开关时消费按键并发出翻页请求。 */
+    fun consumeVolumeKey(direction: Int, repeat: Boolean = false): Boolean {
+        if (_readerState.value !is ReaderUiState.Open) return false
+        val effective = effectiveSettings()
+        if (!effective.volumeKeyPaging) return false
+        if (!repeat) _pageSteps.tryEmit(direction)
+        return true
+    }
+
+    /** 当前是否由应用接管音量键（阅读页打开且开启了音量键翻页）。 */
+    fun isVolumeKeyPagingActive(): Boolean {
+        if (_readerState.value !is ReaderUiState.Open) return false
+        return effectiveSettings().volumeKeyPaging
+    }
+
+    private fun effectiveSettings(): ReaderSettings {
+        val base = shelfState.value.settings
+        return openOverrides.value?.applyTo(base) ?: base
+    }
+
+    // ---- 数据备份 ----
+
+    /** 导出阅读数据备份文本（JSON 信封，含版本与校验和）。 */
+    fun exportBackup(onReady: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            val result = runCatching { withContext(Dispatchers.IO) { backupManager.exportBackup() } }
+            onReady(result)
+        }
+    }
+
+    /** 校验并恢复备份；校验不通过时不改动任何本机数据，只返回可读原因。 */
+    fun importBackup(raw: String, onResult: (BackupImportOutcome) -> Unit = {}) {
+        viewModelScope.launch {
+            val outcome = runCatching { withContext(Dispatchers.IO) { backupManager.importBackup(raw) } }
+                .getOrElse { error -> BackupImportOutcome.Failure("恢复失败：${error.message ?: "未知错误"}") }
+            when (outcome) {
+                is BackupImportOutcome.Success -> emitMessage(outcome.summary.describe())
+                is BackupImportOutcome.Failure -> emitMessage(outcome.message)
+            }
+            onResult(outcome)
+        }
     }
 
     fun updateShelfQuery(query: String) {
@@ -419,6 +561,13 @@ class ReaderViewModel(
                 is FontImportOutcome.Success -> {
                     val current = currentSettings()
                     val saved = runCatching { settingsStore.save(current.copy(customFontId = outcome.font.id)) }.isSuccess
+                    val openState = _readerState.value as? ReaderUiState.Open
+                    val currentOverride = openOverrides.value
+                    if (openState != null && currentOverride != null) {
+                        val updated = currentOverride.copy(customFontId = outcome.font.id)
+                        runCatching { settingsStore.saveBookOverrides(openState.book.id, updated) }
+                        openOverrides.value = updated
+                    }
                     if (saved) {
                         emitMessage("已导入并启用字体「${outcome.font.name}」")
                     } else {
@@ -438,6 +587,13 @@ class ReaderViewModel(
                     val current = currentSettings()
                     if (current.customFontId == fontId) {
                         runCatching { settingsStore.save(current.copy(customFontId = null)) }
+                    }
+                    val openState = _readerState.value as? ReaderUiState.Open
+                    val currentOverride = openOverrides.value
+                    if (openState != null && currentOverride?.customFontId == fontId) {
+                        val updated = currentOverride.copy(customFontId = null)
+                        runCatching { settingsStore.saveBookOverrides(openState.book.id, updated) }
+                        openOverrides.value = updated
                     }
                     emitMessage("已删除字体")
                 }
@@ -584,6 +740,23 @@ class ReaderViewModel(
             runCatching { sourceRepository.deleteSource(sourceId) }
                 .onSuccess { emitMessage("已删除书源") }
                 .onFailure { emitMessage("删除书源失败：${it.message ?: "未知错误"}") }
+        }
+    }
+
+    /** 书源为空或误删时一键恢复内置示例书源。 */
+    fun restoreDemoSource() {
+        viewModelScope.launch {
+            val exists = sourceRepository.listSources().any { it.definition.sourceKey == DemoBookSource.SOURCE_KEY }
+            if (exists) {
+                emitMessage("示例书源已在书源列表中")
+                return@launch
+            }
+            val outcome = runCatching { sourceRepository.importSource(DemoBookSource.JSON, builtInDemo = true) }
+                .getOrElse { error -> SourceSaveOutcome.Failure("恢复示例书源失败：${error.message ?: "未知错误"}") }
+            when (outcome) {
+                is SourceSaveOutcome.Success -> emitMessage("已恢复示例书源「${outcome.source.definition.name}」")
+                is SourceSaveOutcome.Failure -> emitMessage(outcome.message)
+            }
         }
     }
 
@@ -765,6 +938,7 @@ class ReaderViewModel(
         closeSearchInternal()
         lastFailedLoad = null
         _cacheState.value = CacheUiState()
+        openOverrides.value = null
         _readerState.value = ReaderUiState.Loading()
         viewModelScope.launch {
             val book = repository.getBook(bookId)
@@ -778,6 +952,7 @@ class ReaderViewModel(
                 _readerState.value = ReaderUiState.Failed(bookId, "章节索引为空，请删除后重新导入")
                 return@launch
             }
+            openOverrides.value = runCatching { settingsStore.readBookOverrides(bookId) }.getOrNull()
             val saved = repository.observeProgress(bookId).first()
             val locator = saved?.locator ?: Locator.START
             val chapterIndex = locator.chapterIndex.coerceIn(0, chapters.lastIndex)
@@ -812,6 +987,7 @@ class ReaderViewModel(
         lastFailedLoad = null
         _cacheState.value = CacheUiState()
         closeSearchInternal()
+        openOverrides.value = null
         savedStateHandle[KEY_OPEN_BOOK_ID] = null
         _readerState.value = ReaderUiState.Closed
     }
@@ -1164,6 +1340,7 @@ class ReaderViewModel(
 
     companion object {
         const val KEY_OPEN_BOOK_ID = "open_book_id"
+        const val SAMPLE_BOOK_NAME = "示例书·阅读入门.txt"
         private const val SAVE_DEBOUNCE_MS = 400L
         private const val SEARCH_DEBOUNCE_MS = 250L
 
@@ -1178,6 +1355,7 @@ class ReaderViewModel(
             sourceRepository: SourceRepository,
             onlineLibrary: OnlineLibraryService,
             ttsEngineFactory: () -> TtsEngine,
+            backupManager: BackupManager,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ReaderViewModel(
@@ -1191,6 +1369,7 @@ class ReaderViewModel(
                     sourceRepository = sourceRepository,
                     onlineLibrary = onlineLibrary,
                     ttsEngineFactory = ttsEngineFactory,
+                    backupManager = backupManager,
                     savedStateHandle = createSavedStateHandle(),
                 )
             }

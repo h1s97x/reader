@@ -2,6 +2,7 @@ package com.zenkit.reader
 
 import android.graphics.Color
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -30,7 +31,26 @@ class MainActivity : ComponentActivity() {
             sourceRepository = container.sourceRepository,
             onlineLibrary = container.onlineLibrary,
             ttsEngineFactory = container.ttsEngineFactory,
+            backupManager = container.backupManager,
         )
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val keyCode = event.keyCode
+        val direction = when (keyCode) {
+            KeyEvent.KEYCODE_VOLUME_DOWN -> 1
+            KeyEvent.KEYCODE_VOLUME_UP -> -1
+            else -> 0
+        }
+        if (direction != 0) {
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> if (viewModel.consumeVolumeKey(direction, repeat = event.repeatCount > 0)) {
+                    return true
+                }
+                KeyEvent.ACTION_UP -> if (viewModel.isVolumeKeyPagingActive()) return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

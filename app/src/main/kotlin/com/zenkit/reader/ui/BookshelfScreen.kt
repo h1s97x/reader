@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -39,6 +40,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,11 +58,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zenkit.reader.data.GroupCreateOutcome
+import com.zenkit.reader.data.SourceIssue
 import com.zenkit.reader.domain.BookFormat
 import com.zenkit.reader.domain.BookGroup
 import com.zenkit.reader.domain.ProgressCalculator
 import com.zenkit.reader.domain.ReaderSettings
 import com.zenkit.reader.domain.ShelfBook
+import com.zenkit.reader.domain.ShelfPaging
 import com.zenkit.reader.domain.ShelfSort
 import com.zenkit.reader.domain.online.BookSource
 import com.zenkit.reader.domain.tts.TtsUiState
@@ -140,6 +145,12 @@ fun BookshelfScreen(
     ttsState: TtsUiState = TtsUiState(),
     onPrepareTts: () -> Unit = {},
     onRetryTts: () -> Unit = {},
+    importProgress: Float? = null,
+    onImportSample: () -> Unit = {},
+    sourceIssues: List<SourceIssue> = emptyList(),
+    onRestoreDemoSource: () -> Unit = {},
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {},
 ) {
     val palette = LocalReaderPalette.current
     var sortMenuOpen by remember { mutableStateOf(false) }
@@ -164,6 +175,10 @@ fun BookshelfScreen(
             ttsState = ttsState,
             onPrepareTts = onPrepareTts,
             onRetryTts = onRetryTts,
+            sourceIssues = sourceIssues,
+            onRestoreDemoSource = onRestoreDemoSource,
+            onExportBackup = onExportBackup,
+            onImportBackup = onImportBackup,
         )
         return
     }
@@ -190,13 +205,38 @@ fun BookshelfScreen(
                 },
             )
             if (state.importing) {
-                LinearProgressIndicator(
+                val progress = importProgress
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = ReaderSpacing.screen),
-                    color = palette.accent,
-                    trackColor = palette.surfaceAlt,
-                )
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (progress != null) {
+                        LinearProgressIndicator(
+                            progress = { progress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = palette.accent,
+                            trackColor = palette.surfaceAlt,
+                        )
+                        Text(
+                            text = "正在导入… ${(progress.coerceIn(0f, 1f) * 100).toInt()}%",
+                            color = palette.muted,
+                            fontSize = 11.sp,
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = palette.accent,
+                            trackColor = palette.surfaceAlt,
+                        )
+                        Text(
+                            text = "正在导入…",
+                            color = palette.muted,
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
             }
             when {
                 state.loading -> ShelfSkeleton()
@@ -204,6 +244,7 @@ fun BookshelfScreen(
                     onImport = onImport,
                     importing = state.importing,
                     onOnlineSearch = onOpenOnlineSearch,
+                    onImportSample = onImportSample,
                 )
                 else -> {
                     ReaderSearchField(
@@ -447,7 +488,30 @@ private fun ShelfGrid(
     onDelete: (ShelfBook) -> Unit,
 ) {
     val palette = LocalReaderPalette.current
+    val gridState = rememberLazyGridState()
+    // 书架分页：只渲染前 visibleLimit 本，滚动接近底部时按页追加，避免大书架一次性组合全部卡片。
+    var visibleLimit by remember { mutableStateOf(ShelfPaging.initialLimit(state.books.size)) }
+    val headerCount = (if (!state.filtering && state.recentBook != null) 1 else 0) + 1
+    LaunchedEffect(state.query, state.selectedGroupId, state.settings.shelfSort) {
+        visibleLimit = ShelfPaging.initialLimit(state.books.size)
+        gridState.scrollToItem(0)
+    }
+    val displayedBooks = remember(state.books, visibleLimit) { state.books.take(visibleLimit.coerceAtLeast(0)) }
+    val nearEnd by remember(displayedBooks.size, state.books.size, headerCount) {
+        derivedStateOf {
+            if (displayedBooks.size >= state.books.size) return@derivedStateOf false
+            val lastVisibleIndex = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf false
+            val lastBookOrdinal = lastVisibleIndex - headerCount
+            lastBookOrdinal >= displayedBooks.size - ShelfPaging.PREFETCH_THRESHOLD
+        }
+    }
+    LaunchedEffect(nearEnd) {
+        if (nearEnd) {
+            visibleLimit = ShelfPaging.nextLimit(visibleLimit, state.books.size)
+        }
+    }
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Fixed(3),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = ReaderSpacing.screen, end = ReaderSpacing.screen, top = 6.dp, bottom = 28.dp),
@@ -493,7 +557,7 @@ private fun ShelfGrid(
                 )
             }
         }
-        items(state.books, key = { it.book.id }) { book ->
+        items(displayedBooks, key = { it.book.id }) { book ->
             BookCoverCard(
                 book = book,
                 groupCount = state.groupMemberships[book.book.id].orEmpty().size,
@@ -502,6 +566,33 @@ private fun ShelfGrid(
                 onAssign = { onAssign(book) },
                 onDelete = { onDelete(book) },
             )
+        }
+        if (displayedBooks.size < state.books.size) {
+            item(key = "load_more_footer", span = { GridItemSpan(maxLineSpan) }) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "已显示 ${displayedBooks.size} / ${state.books.size} 本，继续下滑自动加载",
+                        color = palette.muted,
+                        fontSize = 11.sp,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    TextButton(
+                        onClick = { visibleLimit = ShelfPaging.nextLimit(visibleLimit, state.books.size) },
+                    ) {
+                        Text(
+                            text = "加载更多",
+                            color = palette.accent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1024,7 +1115,12 @@ private fun readerDialogFieldColors() = OutlinedTextFieldDefaults.colors(
 )
 
 @Composable
-private fun EmptyShelf(onImport: () -> Unit, importing: Boolean, onOnlineSearch: () -> Unit) {
+private fun EmptyShelf(
+    onImport: () -> Unit,
+    importing: Boolean,
+    onOnlineSearch: () -> Unit,
+    onImportSample: () -> Unit,
+) {
     val palette = LocalReaderPalette.current
     Column(
         modifier = Modifier
@@ -1046,7 +1142,7 @@ private fun EmptyShelf(onImport: () -> Unit, importing: Boolean, onOnlineSearch:
         Text(text = "书架还是空的", color = palette.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "从本机选择 TXT 或 EPUB 小说导入即可离线阅读，\nTXT 支持 UTF-8 / GBK 等编码，EPUB 支持 2 / 3；\n也可以通过在线书源搜索并加入书架。",
+            text = "从本机选择 TXT 或 EPUB 小说导入即可离线阅读，\nTXT 支持 UTF-8 / GBK 等编码，EPUB 支持 2 / 3；\n也可以添加在线书源搜索，或先导入一本示例书体验。",
             color = palette.muted,
             fontSize = 13.sp,
             textAlign = TextAlign.Center,
@@ -1054,23 +1150,37 @@ private fun EmptyShelf(onImport: () -> Unit, importing: Boolean, onOnlineSearch:
         )
         Spacer(Modifier.height(24.dp))
         ReaderPrimaryButton(
-            text = if (importing) "正在导入…" else "导入书籍",
+            text = if (importing) "正在导入…" else "导入本地书籍",
             onClick = onImport,
             enabled = !importing,
             icon = ReaderIconKind.Plus,
         )
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier
-                .clip(ReaderShapes.Pill)
-                .background(palette.surface)
-                .clickable(onClick = onOnlineSearch)
-                .padding(horizontal = 18.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ReaderIcon(ReaderIconKind.Globe, contentDescription = null, tint = palette.text, size = 17.dp)
-            Spacer(Modifier.width(6.dp))
-            Text("在线搜索", color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier
+                    .clip(ReaderShapes.Pill)
+                    .background(palette.surface)
+                    .clickable(onClick = onOnlineSearch)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ReaderIcon(ReaderIconKind.Globe, contentDescription = null, tint = palette.text, size = 17.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("添加书源", color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+            Row(
+                modifier = Modifier
+                    .clip(ReaderShapes.Pill)
+                    .background(palette.surface)
+                    .clickable(enabled = !importing, onClick = onImportSample)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ReaderIcon(ReaderIconKind.Book, contentDescription = null, tint = palette.text, size = 17.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("看示例", color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
         }
     }
 }

@@ -22,6 +22,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zenkit.reader.BuildConfig
+import com.zenkit.reader.data.SourceIssue
 import com.zenkit.reader.domain.ReaderSettings
 import com.zenkit.reader.domain.online.BookSource
 import com.zenkit.reader.domain.tts.TtsUiState
@@ -65,6 +67,10 @@ fun SettingsScreen(
     ttsState: TtsUiState = TtsUiState(),
     onPrepareTts: () -> Unit = {},
     onRetryTts: () -> Unit = {},
+    sourceIssues: List<SourceIssue> = emptyList(),
+    onRestoreDemoSource: () -> Unit = {},
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {},
 ) {
     val palette = LocalReaderPalette.current
     BackHandler(onBack = onBack)
@@ -186,6 +192,41 @@ fun SettingsScreen(
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
                     )
+                    if (sources.isEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "当前没有书源：可以导入自研 JSON 书源，或先恢复内置示例书源体验在线搜索。",
+                            color = palette.muted,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                        )
+                    }
+                    if (sourceIssues.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "有 ${sourceIssues.size} 个书源无法解析，已跳过且不会参与搜索：",
+                            color = palette.danger,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        sourceIssues.take(3).forEach { issue ->
+                            Text(
+                                text = "· ${issue.name}（${issue.sourceKey}）：${issue.message}",
+                                color = palette.danger,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                            )
+                        }
+                    }
+                    if (sources.isEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        TextButton(
+                            onClick = onRestoreDemoSource,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                        ) {
+                            Text("恢复示例书源", color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                     Spacer(Modifier.height(12.dp))
                     Row(
                         modifier = Modifier
@@ -231,6 +272,50 @@ fun SettingsScreen(
                     )
                     DataRow(label = "书架分组", value = "${state.groups.size} 个")
                     DataRow(label = "自定义字体", value = "${state.customFonts.size} 个")
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .clip(ReaderShapes.Pill)
+                                .background(palette.accentSoft)
+                                .clickable(role = Role.Button, onClick = onExportBackup)
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ReaderIcon(
+                                kind = ReaderIconKind.Folder,
+                                contentDescription = null,
+                                tint = palette.onAccentSoft,
+                                size = 15.dp,
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text("导出备份", color = palette.onAccentSoft, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(ReaderShapes.Pill)
+                                .background(palette.surfaceAlt)
+                                .clickable(role = Role.Button, onClick = onImportBackup)
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ReaderIcon(
+                                kind = ReaderIconKind.Folder,
+                                contentDescription = null,
+                                tint = palette.text,
+                                size = 15.dp,
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text("导入备份", color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "备份为带版本号与校验值的 JSON 文件，包含书架、进度、书签、分组、书源与设置（不含书籍正文文件）。恢复前会先校验完整性，校验失败不改动任何本机数据；恢复会覆盖同名设置与匹配书籍的进度/书签，本机不存在的书会跳过。",
+                        color = palette.muted,
+                        fontSize = 11.sp,
+                        lineHeight = 17.sp,
+                    )
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = "TXT / EPUB 文件、在线章节缓存、书架、进度、书签、书源与设置均保存在应用私有目录与本地数据库，不含账号、云同步、广告与统计。",
