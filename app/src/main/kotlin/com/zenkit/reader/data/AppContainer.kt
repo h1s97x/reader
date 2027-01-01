@@ -79,4 +79,16 @@ class AppContainer(context: Context) {
             engine = sourceEngine,
         )
     }
+
+    val backupManager: BackupManager by lazy {
+        RoomBackupManager(
+            bookDao = database.bookDao(),
+            progressDao = database.progressDao(),
+            bookmarkDao = database.bookmarkDao(),
+            groupDao = database.groupDao(),
+            sourceDao = database.sourceDao(),
+            settingsStore = settingsStore,
+            transaction = { block -> database.withTransaction { block() } },
+        )
+    }
 }

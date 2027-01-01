@@ -11,6 +11,8 @@ internal class FakeBookDao : BookDao {
 
     override fun observeBooks(): Flow<List<BookEntity>> = state
 
+    override suspend fun getAllBooks(): List<BookEntity> = state.value.sortedBy { it.id }
+
     override suspend fun getBook(bookId: Long): BookEntity? = state.value.firstOrNull { it.id == bookId }
 
     override suspend fun findOnlineBook(sourceId: Long, bookUrl: String): BookEntity? =
@@ -61,6 +63,8 @@ internal class FakeProgressDao : ProgressDao {
 
     override fun observeAll(): Flow<List<ReadingProgressEntity>> = state
 
+    override suspend fun getAll(): List<ReadingProgressEntity> = state.value.sortedBy { it.bookId }
+
     override fun observeProgress(bookId: Long): Flow<ReadingProgressEntity?> =
         state.map { list -> list.firstOrNull { it.bookId == bookId } }
 
@@ -85,6 +89,10 @@ internal class FakeBookmarkDao : BookmarkDao {
             list.filter { it.bookId == bookId }
                 .sortedWith(compareBy({ it.chapterIndex }, { it.charOffset }, { it.id }))
         }
+
+    override suspend fun getAll(): List<BookmarkEntity> = state.value.sortedWith(
+        compareBy({ it.bookId }, { it.chapterIndex }, { it.charOffset }, { it.id }),
+    )
 
     override suspend fun insert(bookmark: BookmarkEntity): Long {
         val id = nextId++
@@ -117,6 +125,11 @@ internal class FakeGroupDao : GroupDao {
         groups.value.sortedWith(compareBy({ it.createdAt }, { it.id }))
 
     override fun observeLinks(): Flow<List<BookGroupLinkEntity>> = links
+
+    override suspend fun getLinks(): List<BookGroupLinkEntity> = links.value
+
+    override suspend fun findGroupByName(name: String): BookGroupEntity? =
+        groups.value.firstOrNull { it.name == name }
 
     override suspend fun insertGroup(group: BookGroupEntity): Long {
         if (groups.value.any { it.name == group.name }) throw IllegalStateException("duplicate group name")

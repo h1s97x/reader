@@ -12,6 +12,9 @@ interface BookDao {
     @Query("SELECT * FROM books")
     fun observeBooks(): Flow<List<BookEntity>>
 
+    @Query("SELECT * FROM books ORDER BY id ASC")
+    suspend fun getAllBooks(): List<BookEntity>
+
     @Query("SELECT * FROM books WHERE id = :bookId")
     suspend fun getBook(bookId: Long): BookEntity?
 
@@ -51,6 +54,9 @@ interface ProgressDao {
     @Query("SELECT * FROM reading_progress")
     fun observeAll(): Flow<List<ReadingProgressEntity>>
 
+    @Query("SELECT * FROM reading_progress ORDER BY bookId ASC")
+    suspend fun getAll(): List<ReadingProgressEntity>
+
     @Query("SELECT * FROM reading_progress WHERE bookId = :bookId")
     fun observeProgress(bookId: Long): Flow<ReadingProgressEntity?>
 
@@ -68,6 +74,9 @@ interface ProgressDao {
 interface BookmarkDao {
     @Query("SELECT * FROM bookmarks WHERE bookId = :bookId ORDER BY chapterIndex ASC, charOffset ASC, id ASC")
     fun observeBookmarks(bookId: Long): Flow<List<BookmarkEntity>>
+
+    @Query("SELECT * FROM bookmarks ORDER BY bookId ASC, chapterIndex ASC, charOffset ASC, id ASC")
+    suspend fun getAll(): List<BookmarkEntity>
 
     @Insert
     suspend fun insert(bookmark: BookmarkEntity): Long
@@ -92,6 +101,12 @@ interface GroupDao {
 
     @Query("SELECT * FROM book_group_links")
     fun observeLinks(): Flow<List<BookGroupLinkEntity>>
+
+    @Query("SELECT * FROM book_group_links")
+    suspend fun getLinks(): List<BookGroupLinkEntity>
+
+    @Query("SELECT * FROM book_groups WHERE name = :name LIMIT 1")
+    suspend fun findGroupByName(name: String): BookGroupEntity?
 
     @Insert
     suspend fun insertGroup(group: BookGroupEntity): Long
