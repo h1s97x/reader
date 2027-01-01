@@ -34,58 +34,67 @@ class TxtBookImporter(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val maxBytes: Long = MAX_FILE_BYTES,
 ) {
-    suspend fun import(displayName: String, openInput: () -> InputStream?): ImportOutcome =
-        withContext(ioDispatcher) {
-            val name = fileStore.allocateName()
-            val target = fileStore.file(name)
-            try {
-                val input = openInput() ?: return@withContext fail(name, "无法读取所选文件")
-                val result = input.use { source ->
-                    LimitedInputStream(source, maxBytes).use { limited ->
-                        target.outputStream().buffered().use { output ->
-                            indexer.index(limited, output)
-                        }
+    suspend fun import(
+        displayName: String,
+        totalBytes: Long? = null,
+        onProgress: (Float) -> Unit = {},
+        openInput: () -> InputStream?,
+    ): ImportOutcome = withContext(ioDispatcher) {
+        val reporter = ImportProgressReporter(totalBytes, onProgress)
+        val name = fileStore.allocateName()
+        val target = fileStore.file(name)
+        try {
+            val input = openInput() ?: return@withContext fail(name, "无法读取所选文件")
+            reporter.report(0.02f)
+            val result = input.use { source ->
+                LimitedInputStream(source, maxBytes, reporter::onBytesRead).use { limited ->
+                    target.outputStream().buffered().use { output ->
+                        indexer.index(limited, output)
                     }
                 }
-                if (!result.hasText || result.chapters.isEmpty()) {
-                    return@withContext fail(name, "文件中没有可阅读的文本")
-                }
-                val (title, author) = BookMetaParser.parseFileName(displayName)
-                val book = Book(
-                    id = 0L,
-                    title = title,
-                    author = author,
-                    format = BookFormat.TXT,
-                    fileName = displayName,
-                    filePath = name,
-                    encoding = result.encoding.displayName,
-                    charCount = result.charCount,
-                    chapterCount = result.chapters.size,
-                    importedAt = clock(),
-                    lastReadAt = null,
-                )
-                val chapters = result.chapters.mapIndexed { index, indexed ->
-                    Chapter(
-                        index = index,
-                        title = indexed.title,
-                        startOffset = indexed.startByte,
-                        endOffset = indexed.endByte,
-                        charCount = indexed.charCount,
-                    )
-                }
-                val bookId = repository.saveImportedBook(book, chapters)
-                ImportOutcome.Success(
-                    bookId = bookId,
-                    title = title,
-                    chapterCount = chapters.size,
-                    encoding = result.encoding.displayName,
-                )
-            } catch (_: FileTooLargeException) {
-                fail(name, "文件过大（超过 ${formatLimit(maxBytes)}），暂不支持导入")
-            } catch (e: Exception) {
-                fail(name, "导入失败：${e.message ?: "读取错误"}")
             }
+            reporter.report(importReadPhaseEnd(totalBytes))
+            if (!result.hasText || result.chapters.isEmpty()) {
+                return@withContext fail(name, "文件中没有可阅读的文本")
+            }
+            val (title, author) = BookMetaParser.parseFileName(displayName)
+            val book = Book(
+                id = 0L,
+                title = title,
+                author = author,
+                format = BookFormat.TXT,
+                fileName = displayName,
+                filePath = name,
+                encoding = result.encoding.displayName,
+                charCount = result.charCount,
+                chapterCount = result.chapters.size,
+                importedAt = clock(),
+                lastReadAt = null,
+            )
+            val chapters = result.chapters.mapIndexed { index, indexed ->
+                Chapter(
+                    index = index,
+                    title = indexed.title,
+                    startOffset = indexed.startByte,
+                    endOffset = indexed.endByte,
+                    charCount = indexed.charCount,
+                )
+            }
+            reporter.report(ImportProgressReporter.PARSING_PROGRESS)
+            val bookId = repository.saveImportedBook(book, chapters)
+            reporter.report(1f)
+            ImportOutcome.Success(
+                bookId = bookId,
+                title = title,
+                chapterCount = chapters.size,
+                encoding = result.encoding.displayName,
+            )
+        } catch (_: FileTooLargeException) {
+            fail(name, "文件过大（超过 ${formatLimit(maxBytes)}），暂不支持导入")
+        } catch (e: Exception) {
+            fail(name, "导入失败：${e.message ?: "读取错误"}")
         }
+    }
 
     private fun formatLimit(bytes: Long): String =
         if (bytes >= 1024L * 1024L && bytes % (1024L * 1024L) == 0L) {
@@ -105,6 +114,7 @@ class TxtBookImporter(
     private class LimitedInputStream(
         private val delegate: InputStream,
         private val limit: Long,
+        private val onBytesRead: (Long) -> Unit = {},
     ) : InputStream() {
         private var total = 0L
 
@@ -128,6 +138,7 @@ class TxtBookImporter(
         private fun count(n: Long) {
             total += n
             if (total > limit) throw FileTooLargeException()
+            onBytesRead(total)
         }
     }
 

@@ -27,65 +27,75 @@ class EpubBookImporter(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val maxBytes: Long = MAX_FILE_BYTES,
 ) {
-    suspend fun import(displayName: String, openInput: () -> InputStream?): ImportOutcome =
-        withContext(ioDispatcher) {
-            val name = fileStore.allocateName("epub")
-            val target = fileStore.file(name)
-            try {
-                val input = openInput() ?: return@withContext fail(name, "无法读取所选文件")
-                input.use { source ->
-                    LimitedInputStream(source, maxBytes).use { limited ->
-                        target.outputStream().buffered().use { output -> limited.copyTo(output) }
-                    }
+    suspend fun import(
+        displayName: String,
+        totalBytes: Long? = null,
+        onProgress: (Float) -> Unit = {},
+        openInput: () -> InputStream?,
+    ): ImportOutcome = withContext(ioDispatcher) {
+        val reporter = ImportProgressReporter(totalBytes, onProgress, readWeight = 0.6f)
+        val name = fileStore.allocateName("epub")
+        val target = fileStore.file(name)
+        try {
+            val input = openInput() ?: return@withContext fail(name, "无法读取所选文件")
+            reporter.report(0.02f)
+            input.use { source ->
+                LimitedInputStream(source, maxBytes, reporter::onBytesRead).use { limited ->
+                    target.outputStream().buffered().use { output -> limited.copyTo(output) }
                 }
-            } catch (_: FileTooLargeException) {
-                return@withContext fail(name, "文件过大（超过 ${formatLimit(maxBytes)}），暂不支持导入")
-            } catch (e: Exception) {
-                return@withContext fail(name, "导入失败：${e.message ?: "读取错误"}")
             }
-            val parsed = try {
-                parse(target)
-            } catch (e: EpubFormatException) {
-                return@withContext fail(name, e.message ?: EpubParser.MESSAGE_BAD_FILE)
-            }
-            try {
-                val (fileNameTitle, fileNameAuthor) = BookMetaParser.parseFileName(displayName)
-                val title = parsed.metadata.title ?: fileNameTitle
-                val author = parsed.metadata.author ?: fileNameAuthor
-                val book = Book(
-                    id = 0L,
-                    title = title,
-                    author = author,
-                    format = BookFormat.EPUB,
-                    fileName = displayName,
-                    filePath = name,
-                    encoding = parsed.versionLabel,
-                    charCount = parsed.chapters.sumOf { it.charCount.toLong() },
-                    chapterCount = parsed.chapters.size,
-                    importedAt = clock(),
-                    lastReadAt = null,
-                )
-                val chapters = parsed.chapters.map { chapter ->
-                    Chapter(
-                        index = chapter.index,
-                        title = chapter.title,
-                        startOffset = 0L,
-                        endOffset = 0L,
-                        charCount = chapter.charCount,
-                        source = chapter.source,
-                    )
-                }
-                val bookId = repository.saveImportedBook(book, chapters)
-                ImportOutcome.Success(
-                    bookId = bookId,
-                    title = title,
-                    chapterCount = chapters.size,
-                    encoding = parsed.versionLabel,
-                )
-            } catch (e: Exception) {
-                fail(name, "导入失败：${e.message ?: "保存失败"}")
-            }
+            reporter.report(importReadPhaseEnd(totalBytes, readWeight = 0.6f))
+        } catch (_: FileTooLargeException) {
+            return@withContext fail(name, "文件过大（超过 ${formatLimit(maxBytes)}），暂不支持导入")
+        } catch (e: Exception) {
+            return@withContext fail(name, "导入失败：${e.message ?: "读取错误"}")
         }
+        val parsed = try {
+            reporter.report(0.65f)
+            parse(target)
+        } catch (e: EpubFormatException) {
+            return@withContext fail(name, e.message ?: EpubParser.MESSAGE_BAD_FILE)
+        }
+        try {
+            val (fileNameTitle, fileNameAuthor) = BookMetaParser.parseFileName(displayName)
+            val title = parsed.metadata.title ?: fileNameTitle
+            val author = parsed.metadata.author ?: fileNameAuthor
+            val book = Book(
+                id = 0L,
+                title = title,
+                author = author,
+                format = BookFormat.EPUB,
+                fileName = displayName,
+                filePath = name,
+                encoding = parsed.versionLabel,
+                charCount = parsed.chapters.sumOf { it.charCount.toLong() },
+                chapterCount = parsed.chapters.size,
+                importedAt = clock(),
+                lastReadAt = null,
+            )
+            val chapters = parsed.chapters.map { chapter ->
+                Chapter(
+                    index = chapter.index,
+                    title = chapter.title,
+                    startOffset = 0L,
+                    endOffset = 0L,
+                    charCount = chapter.charCount,
+                    source = chapter.source,
+                )
+            }
+            reporter.report(ImportProgressReporter.PARSING_PROGRESS)
+            val bookId = repository.saveImportedBook(book, chapters)
+            reporter.report(1f)
+            ImportOutcome.Success(
+                bookId = bookId,
+                title = title,
+                chapterCount = chapters.size,
+                encoding = parsed.versionLabel,
+            )
+        } catch (e: Exception) {
+            fail(name, "导入失败：${e.message ?: "保存失败"}")
+        }
+    }
 
     private fun parse(file: File) = try {
         ZipFile(file).use { zip -> EpubParser.parse(ZipEpubArchive(zip)) }
@@ -117,6 +127,7 @@ class EpubBookImporter(
     private class LimitedInputStream(
         private val delegate: InputStream,
         private val limit: Long,
+        private val onBytesRead: (Long) -> Unit = {},
     ) : InputStream() {
         private var total = 0L
 
@@ -140,6 +151,7 @@ class EpubBookImporter(
         private fun count(n: Long) {
             total += n
             if (total > limit) throw FileTooLargeException()
+            onBytesRead(total)
         }
     }
 

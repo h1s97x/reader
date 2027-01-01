@@ -226,4 +226,32 @@ class EpubBookImporterTest {
         val formats = repository.observeShelf().first().map { it.book.format }.toSet()
         assertEquals(setOf(BookFormat.EPUB, BookFormat.TXT), formats)
     }
+
+    @Test
+    fun reportsMonotonicProgressAndCompletesWithKnownTotalBytes() = runTest {
+        val zip = EpubFixtures.epub3Zip()
+        val progress = mutableListOf<Float>()
+        val outcome = importer.import("进度.epub", totalBytes = zip.size.toLong(), onProgress = { progress += it }) {
+            ByteArrayInputStream(zip)
+        }
+        assertIs<ImportOutcome.Success>(outcome)
+        assertTrue(progress.isNotEmpty())
+        assertEquals(1f, progress.last())
+        assertTrue(progress.all { it in 0f..1f })
+        assertTrue(progress.zipWithNext().all { (a, b) -> b >= a })
+        assertTrue(progress.any { it > 0.02f && it <= 0.6f })
+    }
+
+    @Test
+    fun reportsProgressAndCompletesWhenTotalBytesUnknown() = runTest {
+        val progress = mutableListOf<Float>()
+        val outcome = importer.import("未知大小.epub", totalBytes = null, onProgress = { progress += it }) {
+            ByteArrayInputStream(EpubFixtures.epub3Zip())
+        }
+        assertIs<ImportOutcome.Success>(outcome)
+        assertEquals(1f, progress.last())
+        assertTrue(progress.zipWithNext().all { (a, b) -> b >= a })
+        assertTrue(progress.any { it in 0.01f..0.7f })
+        assertTrue(progress.contains(1f))
+    }
 }

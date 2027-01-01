@@ -173,4 +173,34 @@ class TxtBookImporterTest {
         assertEquals(content.length.toLong(), chapters.sumOf { it.charCount.toLong() })
         assertFalse(chapters.any { it.endOffset > content.toByteArray(Charsets.UTF_8).size.toLong() })
     }
+
+    @Test
+    fun reportsMonotonicProgressAndCompletesWithKnownTotalBytes() = runTest {
+        val content = "第一章 初遇\n第一段内容。\n第二章 再会\n新的内容。\n"
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        val progress = mutableListOf<Float>()
+        val outcome = importer.import("进度.txt", totalBytes = bytes.size.toLong(), onProgress = { progress += it }) {
+            ByteArrayInputStream(bytes)
+        }
+        assertIs<ImportOutcome.Success>(outcome)
+        assertTrue(progress.isNotEmpty())
+        assertEquals(1f, progress.last())
+        assertTrue(progress.all { it in 0f..1f })
+        assertTrue(progress.zipWithNext().all { (a, b) -> b >= a })
+        assertTrue(progress.any { it > 0.02f && it <= 0.85f })
+    }
+
+    @Test
+    fun reportsProgressAndCompletesWhenTotalBytesUnknown() = runTest {
+        val content = "第一章 初遇\n第一段内容。\n"
+        val progress = mutableListOf<Float>()
+        val outcome = importer.import("未知大小.txt", totalBytes = null, onProgress = { progress += it }) {
+            ByteArrayInputStream(content.toByteArray(Charsets.UTF_8))
+        }
+        assertIs<ImportOutcome.Success>(outcome)
+        assertEquals(1f, progress.last())
+        assertTrue(progress.zipWithNext().all { (a, b) -> b >= a })
+        assertTrue(progress.any { it in 0.01f..0.85f })
+        assertTrue(progress.contains(1f))
+    }
 }

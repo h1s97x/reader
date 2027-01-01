@@ -21,4 +21,11 @@ object ContentUriSource {
 
     fun openInput(resolver: ContentResolver, uri: Uri): InputStream? =
         runCatching { resolver.openInputStream(uri) }.getOrNull()
+
+    /** 查询文件字节数用于导入进度估算；无法获取时返回 null。 */
+    fun size(resolver: ContentResolver, uri: Uri): Long? = runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+        }
+    }.getOrNull()?.takeIf { it > 0L }
 }

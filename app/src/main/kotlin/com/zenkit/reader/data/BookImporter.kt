@@ -7,10 +7,15 @@ class BookImporter(
     private val txtImporter: TxtBookImporter,
     private val epubImporter: EpubBookImporter,
 ) {
-    suspend fun import(displayName: String, openInput: () -> InputStream?): ImportOutcome =
+    suspend fun import(
+        displayName: String,
+        totalBytes: Long? = null,
+        onProgress: (Float) -> Unit = {},
+        openInput: () -> InputStream?,
+    ): ImportOutcome =
         if (displayName.substringAfterLast('.', "").equals("epub", ignoreCase = true)) {
-            epubImporter.import(displayName, openInput)
+            epubImporter.import(displayName, totalBytes, onProgress, openInput)
         } else {
-            txtImporter.import(displayName, openInput)
+            txtImporter.import(displayName, totalBytes, onProgress, openInput)
         }
 }
